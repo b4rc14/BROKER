@@ -1,0 +1,38 @@
+# --- Python: bytecode y paquetes construidos ---------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# --- Entorno virtual (lo recrea `uv sync`) -----------------------------------
+.venv/
+
+# --- Secretos: el .env real nunca se sube (sí el .env.example) ---------------
+.env
+.env.*
+!.env.example
+
+# --- Base de datos local del diario ------------------------------------------
+data/*.db
+data/*.db-journal
+
+# --- Cachés de herramientas --------------------------------------------------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Logs --------------------------------------------------------------------
+*.log
+
+# --- Sistema operativo -------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- IDE / editores ----------------------------------------------------------
+.vscode/
+.idea/
+*.swp

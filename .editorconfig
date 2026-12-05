@@ -1,0 +1,22 @@
+# EditorConfig: sirve para que cualquier editor use el mismo estilo básico
+# (codificación, saltos de línea, indentación) en todo el repositorio.
+# Más info: https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+# Saltos de línea estilo Unix también en Windows (evita diffs falsos en git).
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.py]
+# PEP 8: 4 espacios en Python; mismo límite de línea que ruff.
+indent_size = 4
+max_line_length = 100
+
+[*.md]
+# En Markdown dos espacios al final de línea significan salto de línea.
+trim_trailing_whitespace = false
