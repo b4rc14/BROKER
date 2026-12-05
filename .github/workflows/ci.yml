@@ -1,0 +1,40 @@
+# =============================================================================
+# Integración continua (CI): en cada push y Pull Request comprueba que el
+# código pasa el linter, el formato, los tipos y los tests. Así ningún cambio
+# roto llega a `main` sin que me entere.
+# =============================================================================
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # Descarga el código del repositorio.
+      - uses: actions/checkout@v5
+
+      # Instala uv (y con él la versión de Python de .python-version).
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      # Instala las dependencias exactamente como en uv.lock (--locked falla si
+      # el lockfile no está al día con pyproject.toml).
+      - name: Instalar dependencias
+        run: uv sync --locked
+
+      - name: Linter (ruff check)
+        run: uv run ruff check .
+
+      - name: Formato (ruff format --check)
+        run: uv run ruff format --check .
+
+      - name: Tipos (mypy)
+        run: uv run mypy src
+
+      - name: Tests (pytest)
+        run: uv run pytest

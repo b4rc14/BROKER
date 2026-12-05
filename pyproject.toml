@@ -1,0 +1,73 @@
+# =============================================================================
+# pyproject.toml — Archivo central del proyecto Python.
+# Sirve para describir el paquete (nombre, versión, dependencias) y para
+# configurar en un único sitio las herramientas de desarrollo (ruff, mypy,
+# pytest). `uv` lo lee para crear el entorno virtual e instalar dependencias.
+# =============================================================================
+
+[project]
+name = "broker"
+version = "0.1.0"
+description = "Agente bursátil autónomo (proyecto personal y educativo, solo cuenta demo)."
+readme = "README.md"
+authors = [{ name = "Pablo Barcia Marcial" }]
+# Versión mínima de Python: usamos sintaxis moderna de tipos (p. ej. `X | None`).
+requires-python = ">=3.12"
+# Dependencias de ejecución: solo lo imprescindible para arrancar.
+# El resto (pandas, Telegram, FastAPI…) se añadirá con `uv add` cuando haga falta.
+dependencies = [
+    "python-dotenv>=1.2.4", # Carga las variables del archivo .env
+]
+
+# Crea el comando `broker` en el entorno virtual (equivale a `python -m broker`).
+[project.scripts]
+broker = "broker.__main__:main"
+
+# Dependencias solo de desarrollo: no se instalan en el servidor de producción.
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",    # Comprobador de tipos estático
+    "pytest>=9.2.0",  # Ejecutor de tests
+    "ruff>=0.17.6",   # Linter + formateador
+]
+
+# Backend de construcción de uv: sabe empaquetar el layout src/ sin configuración extra.
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+# -----------------------------------------------------------------------------
+# Ruff: linter (busca errores y malas prácticas) y formateador (estilo uniforme).
+# -----------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/W: estilo PEP 8 · F: errores (pyflakes) · I: imports ordenados · UP: pyupgrade
+# (sugiere sintaxis moderna de Python) · B: bugs habituales (bugbear).
+select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+# Para que ruff sepa que `broker` es código propio al ordenar los imports.
+known-first-party = ["broker"]
+
+# -----------------------------------------------------------------------------
+# Mypy: comprueba los tipos sin ejecutar el código.
+# -----------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+# Obliga a poner tipos en todas las funciones (convención del repo).
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_return_any = true
+warn_redundant_casts = true
+
+# -----------------------------------------------------------------------------
+# Pytest: dónde están los tests y opciones por defecto.
+# -----------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -ra: resumen de tests omitidos/fallidos al final · --strict-markers: error si
+# se usa un marcador no declarado (evita erratas).
+addopts = "-ra --strict-markers"
