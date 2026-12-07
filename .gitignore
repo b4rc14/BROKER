@@ -17,6 +17,7 @@ dist/
 data/*.db
 data/*.db-journal
 data/prices/
+backtest/results/
 
 # --- Cachés de herramientas --------------------------------------------------
 .pytest_cache/
