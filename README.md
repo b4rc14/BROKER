@@ -18,7 +18,7 @@ Un agente que **se encarga de todo él solo**:
 | **Detectar** | Aplica las reglas de cada estrategia y encuentra oportunidades de compra (lista de seguimiento) y de venta (activos en cartera) |
 | **Analizar** | Valida cada oportunidad: noticias, contexto, simulación de resultados posibles, relación beneficio/riesgo |
 | **Decidir** | Calcula cuánto invertir según el capital de la estrategia y el perfil de riesgo, y pasa el filtro del gestor de riesgo |
-| **Ejecutar** | Opera en la **cuenta demo** del broker |
+| **Ejecutar** | Opera con un **broker simulado** propio (desde la v3, también en la **cuenta demo de eToro**) |
 | **Registrar** | Guarda cada decisión, la operación y su ganancia o pérdida en el diario |
 
 **Yo no intervengo en las decisiones del día a día**: el agente decide y opera solo. Recibo avisos informativos ("he comprado X", "he cerrado Y con +4 %") y tengo un **botón de parada** de emergencia. Lo que sí decido yo es **cuánto capital va a cada estrategia** y sus parámetros; desde la v3, con un **panel de control** gráfico.
@@ -26,11 +26,11 @@ Un agente que **se encarga de todo él solo**:
 El objetivo del proyecto es un **reto técnico**: construir un agente autónomo de este tipo y medir con datos cómo funciona.
 
 ### Desarrollo por versiones
-1. **v1 · Corto plazo**: el agente completo con una estrategia de corto plazo → se **lanza** en el servidor (cuenta demo) y se prueba.
+1. **v1 · Corto plazo**: el agente completo con una estrategia de corto plazo → se **lanza** en el servidor (broker simulado) y se prueba.
 2. **v2 · Largo plazo**: se añade la estrategia de largo plazo sobre la misma base, con el **reparto variable del capital** entre las dos → se lanza y se prueba.
 3. **v3 · Panel de control**: con toda la lógica funcionando y desplegada, una interfaz gráfica para cambiar estrategias y reparto, y ver inversiones y rentabilidad.
 
-Cada versión se **lanza al terminarla** para comprobar que funciona en real (en demo), detectar errores y mejorar su rendimiento antes de pasar a la siguiente (ver *Ciclo de lanzamiento*).
+Cada versión se **lanza al terminarla** para comprobar que funciona en real (sin dinero real), detectar errores y mejorar su rendimiento antes de pasar a la siguiente (ver *Ciclo de lanzamiento*).
 
 ---
 
@@ -49,7 +49,7 @@ Cada versión se **lanza al terminarla** para comprobar que funciona en real (en
 │            │             + tamaño de posición                │
 │ 5. Gestor de riesgo ──── PASS / BLOCK (nadie se lo salta)    │
 │            │                                                 │
-│ 6. Conector broker ───── eToro demo (Alpaca como alternativa)│
+│ 6. Conector broker ───── simulado (v1) · eToro demo (v3)     │
 │            │                                                 │
 │ 7. Diario ────────────── decisiones, operaciones, resultados │
 │            │                                                 │
@@ -72,7 +72,7 @@ Cada versión se **lanza al terminarla** para comprobar que funciona en real (en
    - **Reparto entre estrategias** (v2): reparte el capital según el porcentaje fijado y mueve el dinero de forma gradual cuando cambia (ver *Reparto del capital*).
    - **Tamaño de posición**: cuántas acciones comprar según el capital de la estrategia y la pérdida máxima por operación del perfil.
 5. **Gestor de riesgo**: comprueba cada orden contra los límites (pérdida máxima por operación y diaria, número de operaciones, exposición total, concentración, sin apalancamiento salvo que el perfil lo permita). Devuelve **PASS o BLOCK con el motivo**. También las ventas por cambio de reparto pasan por él.
-6. **Conector de broker**: interfaz común con implementaciones intercambiables. Primero la **cuenta demo de eToro**.
+6. **Conector de broker**: interfaz común con implementaciones intercambiables. Primero un **broker simulado** propio, que registra las operaciones con los precios de mercado y aplica comisiones y deslizamiento estimados; en la v3, la **cuenta demo de eToro**.
 7. **Diario**: registra cada señal, cada análisis, cada decisión (ejecutada o descartada), cada operación con su resultado y cada cambio de configuración.
 8. **Notificador**: bot de Telegram informativo, con resumen diario y botón de parada.
 9. **API** (v3): expone el diario, la cartera y la configuración al panel de control.
@@ -158,7 +158,7 @@ Un proceso automático evalúa después **todas** las decisiones (también las d
 |---|---|
 | Activo | NVDA |
 | Estrategia | Corto plazo |
-| Tipo | Demo / real / simulada (decisión descartada) |
+| Tipo | Simulada / demo de eToro / real / descartada (simulada para compararla) |
 | Fecha y precio de **entrada** | 2027-03-02 · 142,30 $ |
 | **Cantidad** comprada | 7 acciones |
 | Fecha y precio de **salida** | 2027-04-15 · 158,10 $ |
@@ -242,7 +242,7 @@ Parte del diseño se inspira en [day-trader-skill](https://github.com/Jakeschinc
 Cada versión sigue el mismo ciclo antes de dar paso a la siguiente:
 
 1. **Backtest**: la estrategia se prueba con datos históricos frente al S&P 500.
-2. **Lanzamiento**: se despliega en el servidor operando en la **cuenta demo**, con su *tag* y *release* en GitHub.
+2. **Lanzamiento**: se despliega en el servidor operando sin dinero real (broker simulado y, desde la v3, cuenta demo de eToro), con su *tag* y *release* en GitHub.
 3. **Periodo de prueba**: el agente funciona solo durante unas semanas; se vigilan errores, caídas y resultados.
 4. **Correcciones y mejora**: se arreglan errores y se ajustan parámetros para mejorar el rendimiento (cada ajuste, en una versión menor: v1.1, v1.2…).
 5. **Cierre**: cuando funciona de forma estable, se pasa a la siguiente versión. Las versiones anteriores **siguen funcionando** en el servidor.
@@ -258,7 +258,7 @@ Las actualizaciones se despliegan **sin perder el diario** (copias de seguridad 
 |---|---|
 | v1.0-a | Recolector de datos + estrategia de corto plazo + **backtester**: ¿tiene valor frente al S&P 500? |
 | v1.0-b | Motor de análisis + tamaño de posición + gestor de riesgo + **diario** con evaluación automática, en modo "solo registrar" |
-| v1.0-c | Conexión a la **cuenta demo de eToro**: opera solo, vigilancia de compra y venta, avisos por Telegram y botón de parada |
+| v1.0-c | **Broker simulado**: opera solo, vigilancia de compra y venta, avisos por Telegram y botón de parada |
 | 🚀 Lanzamiento | Despliegue en la nube, periodo de prueba, correcciones y mejoras (v1.x) |
 
 ### v2 · 🌳 Largo plazo — ⬜ Pendiente
@@ -275,13 +275,14 @@ Las actualizaciones se despliegan **sin perder el diario** (copias de seguridad 
 | v3.0-a | API del agente (consulta + configuración) con login |
 | v3.0-b | Vista rápida: inversiones actuales, reparto y transiciones, remuneración obtenida, comparación con el índice, últimas decisiones |
 | v3.0-c | Controles: reparto del capital, estrategias y parámetros, registrados en el diario |
+| v3.0-d | Conector de la **cuenta demo de eToro**, intercambiable con el broker simulado |
 | 🚀 Lanzamiento | Despliegue en el servidor, uso real y mejoras (v3.x) |
 
 ### Después
 | Fase | Contenido | Dinero real | Estado |
 |---|---|---|---|
 | Extra | Servidor MCP de solo lectura para consultar el diario desde un chat | ❌ | ⚪ Opcional |
-| v4 | Dinero real con una cantidad pequeña, solo si en demo bate de forma sostenida al S&P 500 | ✅ | ⏸️ En standby |
+| v4 | Dinero real con una cantidad pequeña, solo si en la cuenta demo bate de forma sostenida al S&P 500 | ✅ | ⏸️ En standby |
 
 ---
 
@@ -292,7 +293,7 @@ Las actualizaciones se despliegan **sin perder el diario** (copias de seguridad 
 - **Precios**: Yahoo Finance (`yfinance`), detrás de una interfaz común para poder cambiar de fuente.
 - **Datos de resultados** (v2): SEC EDGAR (datos públicos de los informes trimestrales y anuales).
 - **Backtesting y simulación**: por decidir (backtesting.py, vectorbt… o propio).
-- **Broker**: API pública de eToro (cuenta demo); Alpaca como alternativa para simulación.
+- **Broker**: simulado propio (v1); API pública de eToro, cuenta demo (v3).
 - **Avisos**: bot de Telegram.
 - **Base de datos**: SQLite para empezar y PostgreSQL más adelante.
 - **Programación de tareas**: planificador dentro del agente (p. ej. APScheduler) o servicio del sistema (systemd).
@@ -315,7 +316,7 @@ Broker/
 │   ├── risk/          # Gestor de riesgo y perfiles
 │   ├── portfolio/     # Posiciones actuales y vigilancia de venta
 │   ├── journal/       # Diario de decisiones, operaciones y cambios + evaluador
-│   ├── brokers/       # Interfaz común + conectores (eToro, Alpaca…)
+│   ├── brokers/       # Interfaz común + conectores (simulado, eToro)
 │   ├── notifier/      # Bot de Telegram (informativo + botón de parada)
 │   ├── scheduler/     # Ciclo de ejecución 24/7
 │   ├── api/           # API para el panel de control (v3)
@@ -332,7 +333,7 @@ Broker/
 ## 🔐 Seguridad
 
 - Claves de API **solo en variables de entorno** (`.env`, nunca en el repo).
-- Claves del broker con los **permisos mínimos** y empezando por la cuenta demo.
+- Claves del broker con los **permisos mínimos** y siempre en la cuenta demo hasta la v4.
 - El gestor de riesgo es obligatorio para cualquier orden (también las ventas por cambio de reparto) y sus topes duros no se pueden desactivar desde fuera del código (tampoco desde el panel).
 - Botón de parada y parada automática al alcanzar la pérdida máxima.
 - Panel con login, solo HTTPS y acceso restringido.
