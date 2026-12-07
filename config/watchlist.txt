@@ -1,0 +1,56 @@
+# Lista de seguimiento del agente: un ticker por línea (formato de Yahoo Finance).
+# Las líneas que empiezan por # y lo que va detrás de un # se ignoran.
+#
+# Las 50 empresas más grandes del S&P 500 por peso en el índice (diciembre 2026).
+# Alphabet tiene dos clases de acciones (GOOGL y GOOG): solo se incluye GOOGL.
+
+NVDA
+AAPL
+MSFT
+AMZN
+GOOGL
+AVGO
+META
+TSLA
+BRK-B   # Berkshire Hathaway clase B (en Yahoo se escribe con guion)
+WMT
+LLY
+JPM
+V
+ORCL
+XOM
+JNJ
+MA
+COST
+PLTR
+BAC
+ABBV
+MU
+HD
+NFLX
+AMD
+PG
+GE
+CVX
+UNH
+MS
+KO
+CAT
+CSCO
+GS
+WFC
+IBM
+MRK
+LRCX
+PM
+RTX
+AMAT
+AXP
+TMO
+INTC
+MCD
+CRM
+ABT
+TMUS
+C
+LIN
