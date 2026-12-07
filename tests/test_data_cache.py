@@ -1,0 +1,96 @@
+"""Tests de la caché local de precios (con una fuente falsa, sin internet)."""
+
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+from broker.data.cache import CachedPriceSource
+from broker.data.errors import DataSourceError
+
+TODAY = date(2026, 12, 7)
+
+
+def _prices(start: date, end: date) -> pd.DataFrame:
+    index = pd.bdate_range(start, end, name="date")
+    count = len(index)
+    return pd.DataFrame(
+        {
+            "open": [10.0] * count,
+            "high": [11.0] * count,
+            "low": [9.0] * count,
+            "close": [10.5] * count,
+            "volume": [1000] * count,
+        },
+        index=index,
+    )
+
+
+class FakeSource:
+    """Fuente falsa: devuelve precios inventados y apunta cada llamada."""
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[date, date]] = []
+
+    def get_daily_prices(self, ticker: str, start: date, end: date) -> pd.DataFrame:
+        self.calls.append((start, end))
+        frame = _prices(start, end)
+        if frame.empty:
+            raise DataSourceError("Sin datos")
+        return frame
+
+
+def _cached(tmp_path: Path) -> tuple[CachedPriceSource, FakeSource]:
+    fake = FakeSource()
+    return CachedPriceSource(fake, tmp_path, today=lambda: TODAY), fake
+
+
+def test_first_call_downloads_and_saves_csv(tmp_path: Path) -> None:
+    cached, fake = _cached(tmp_path)
+    frame = cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    assert fake.calls == [(date(2026, 11, 2), date(2026, 11, 27))]
+    assert len(frame) == 20
+    assert (tmp_path / "fake" / "AAPL.csv").exists()
+
+
+def test_second_call_uses_cache(tmp_path: Path) -> None:
+    cached, fake = _cached(tmp_path)
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    cached.get_daily_prices("AAPL", date(2026, 11, 9), date(2026, 11, 20))
+    assert len(fake.calls) == 1
+
+
+def test_call_with_no_data_raises(tmp_path: Path) -> None:
+    cached, fake = _cached(tmp_path)
+    try:
+        cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    except DataSourceError:
+        pass
+    try:
+        cached.get_daily_prices("AAPL", date(2026, 11, 28), date(2026, 12, 4))
+    except DataSourceError:
+        pass
+    assert len(fake.calls) == 2
+
+
+def test_only_missing_days_are_downloaded(tmp_path: Path) -> None:
+    cached, fake = _cached(tmp_path)
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 12, 4))
+    assert fake.calls[1] == (date(2026, 11, 28), date(2026, 12, 4))
+
+
+def test_weekend_does_not_trigger_download(tmp_path: Path) -> None:
+    cached, fake = _cached(tmp_path)
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 29))
+    assert len(fake.calls) == 1
+
+
+def test_today_is_not_saved(tmp_path: Path) -> None:
+    cached, _ = _cached(tmp_path)
+    cached.get_daily_prices("AAPL", date(2026, 12, 1), TODAY)
+    saved = pd.read_csv(tmp_path / "fake" / "AAPL.csv", index_col="date", parse_dates=["date"])
+    assert saved.index[-1] == pd.Timestamp("2026-12-04")

@@ -16,6 +16,7 @@ dist/
 # --- Base de datos local del diario ------------------------------------------
 data/*.db
 data/*.db-journal
+data/prices/
 
 # --- Cachés de herramientas --------------------------------------------------
 .pytest_cache/
