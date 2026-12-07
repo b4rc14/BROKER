@@ -1,10 +1,3 @@
-# =============================================================================
-# pyproject.toml — Archivo central del proyecto Python.
-# Sirve para describir el paquete (nombre, versión, dependencias) y para
-# configurar en un único sitio las herramientas de desarrollo (ruff, mypy,
-# pytest). `uv` lo lee para crear el entorno virtual e instalar dependencias.
-# =============================================================================
-
 [project]
 name = "broker"
 version = "0.1.0"
@@ -16,7 +9,9 @@ requires-python = ">=3.12"
 # Dependencias de ejecución: solo lo imprescindible para arrancar.
 # El resto (pandas, Telegram, FastAPI…) se añadirá con `uv add` cuando haga falta.
 dependencies = [
+    "pandas>=3.1.2",
     "python-dotenv>=1.2.4", # Carga las variables del archivo .env
+    "yfinance>=1.8.0",
 ]
 
 # Crea el comando `broker` en el entorno virtual (equivale a `python -m broker`).
@@ -27,6 +22,7 @@ broker = "broker.__main__:main"
 [dependency-groups]
 dev = [
     "mypy>=2.4.1",    # Comprobador de tipos estático
+    "pandas-stubs>=3.1.2.261202",
     "pytest>=9.2.0",  # Ejecutor de tests
     "ruff>=0.17.6",   # Linter + formateador
 ]
@@ -62,6 +58,9 @@ disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_return_any = true
 warn_redundant_casts = true
+[[tool.mypy.overrides]]
+module = ["yfinance", "yfinance.*"]
+ignore_missing_imports = true
 
 # -----------------------------------------------------------------------------
 # Pytest: dónde están los tests y opciones por defecto.
