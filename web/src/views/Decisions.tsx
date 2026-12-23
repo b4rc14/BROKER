@@ -26,12 +26,13 @@ export function DecisionRow({ row }: { row: Decision }) {
         <span className={`tag ${row.status}`}>{statuses[row.status] ?? row.status}</span>
         <Ticker name={row.ticker} />
         <span className="decision-reason">{row.reason}</span>
-        <span className="decision-score" title="Puntuación del análisis, de 0 a 10">{score(row.score)}</span>
+        <span className="decision-score" title="Puntuación del análisis, de 0 a 10">{row.strategy === "manual" ? "—" : score(row.score)}</span>
         <time dateTime={row.signal_date}>{day(row.signal_date)}</time>
       </summary>
       <div className="decision-body">
         <div>
           <h3>Puntuación</h3>
+          {row.strategy === "manual" && <p className="note">Es una orden tuya: no pasa por el análisis.</p>}
           <dl className="components">
             {Object.entries(row.components).map(([name, value]) => (
               <div key={name}>

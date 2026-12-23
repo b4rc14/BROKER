@@ -118,11 +118,32 @@ export interface PriceBar {
   close: number;
 }
 
+/** Orden de compra puesta a mano. */
+export interface OrderValues {
+  quantity: number;
+  limit_price: number;
+  stop: number;
+  target: number;
+}
+
+export interface BuyOrder extends OrderValues {
+  id: number;
+  created_at: string;
+  ticker: string;
+  status: string;
+  reason: string;
+  closed_at: string | null;
+}
+
 export interface Stock {
   ticker: string;
   tickers: string[];
   prices: PriceBar[];
   position: Position | null;
+  /** Orden de compra activa. */
+  order: BuyOrder | null;
+  /** Valores iniciales del formulario de compra; null si ahora no se puede pedir una. */
+  suggested_order: OrderValues | null;
   /** Stop más bajo que permite el perfil de riesgo. */
   lowest_stop: number | null;
   trades: Trade[];

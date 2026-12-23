@@ -128,6 +128,7 @@ export interface ChartEvent {
 }
 
 export interface Levels {
+  entry: number;
   stop: number;
   target: number;
 }
@@ -137,23 +138,25 @@ export function StockChart(props: {
   ticker: string;
   prices: PriceBar[];
   events: ChartEvent[];
-  position: Position | null;
-  /** Stop y objetivo que se dibujan: los guardados o los que se están eligiendo. */
+  /** Niveles que se dibujan: los guardados o los que se están eligiendo. */
   levels: Levels | null;
+  /** Niveles antes de moverlos: con ellos se fija la escala. */
+  saved: Levels | null;
+  /** «Entrada» si ya se ha comprado; «Comprar» si es una orden. */
+  entryLabel: string;
+  movable: (keyof Levels)[];
   onMove: (name: keyof Levels, price: number) => void;
   candles: boolean;
 }) {
-  const { prices, events, position, candles } = props;
+  const { prices, events, saved, candles } = props;
   const { ref, width } = useWidth();
   const height = 340;
-  const levels: [name: string, className: "target" | "entry" | "stop", price: number][] =
-    position && props.levels
-      ? [["Objetivo", "target", props.levels.target], ["Entrada", "entry", position.entry_price], ["Stop", "stop", props.levels.stop]]
-      : [];
+  const levels: [name: string, key: keyof Levels, price: number][] = props.levels
+    ? [["Objetivo", "target", props.levels.target], [props.entryLabel, "entry", props.levels.entry], ["Stop", "stop", props.levels.stop]]
+    : [];
   const seen = prices.flatMap((bar) => (candles ? [bar.low, bar.high] : [bar.close]));
   // También cuentan los niveles guardados: así la escala no se mueve mientras se arrastra.
-  const saved = position ? [position.stop, position.target] : [];
-  const values = [...seen, ...saved, ...levels.map(([, , price]) => price)].filter(Number.isFinite);
+  const values = [...seen, ...(saved ? [saved.entry, saved.stop, saved.target] : []), ...levels.map(([, , price]) => price)].filter(Number.isFinite);
   const steps = ticks(Math.min(...values), Math.max(...values), 5);
   const low = steps[0] ?? 0;
   const high = steps.at(-1) ?? 1;
@@ -168,7 +171,7 @@ export function StockChart(props: {
 
   /** Altura del rótulo de un nivel. Si está muy cerca de la entrada, se aparta para no pisarla. */
   function labelY(price: number) {
-    const entry = y(position?.entry_price ?? price);
+    const entry = y(props.levels?.entry ?? price);
     const gap = y(price) - entry;
     if (gap === 0 || Math.abs(gap) >= 14) return y(price) + 4;
     return entry + Math.sign(gap) * 14 + 4;
@@ -252,10 +255,10 @@ export function StockChart(props: {
               />
             );
           })}
-          {/* Franjas invisibles, más anchas que la línea, para poder agarrarla. La entrada no se mueve. */}
+          {/* Franjas invisibles, más anchas que la línea, para poder agarrarla. */}
           {levels.map(
             ([name, key, price]) =>
-              key !== "entry" &&
+              props.movable.includes(key) &&
               Number.isFinite(price) && (
                 <line
                   key={name}

@@ -40,6 +40,7 @@ export const month = (value: string) => monthFormat.format(parse(`${value}-01`))
 const names: Record<string, string> = {
   // Estrategias
   breakout: "Ruptura",
+  manual: "Orden tuya",
   // Motivos de venta
   stop: "Stop-loss",
   target: "Objetivo",

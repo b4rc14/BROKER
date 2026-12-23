@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api, type Position, type Stock } from "../api";
+import { api, type OrderValues, type Position, type Stock } from "../api";
 import { StockChart, type ChartEvent, type Levels } from "../charts";
 import { count, day, money, moment, signedMoney, signedPercent } from "../format";
 import { Delta, Empty, Panel, Segmented, stockLink, Table } from "../ui";
@@ -27,79 +27,199 @@ function events({ position, trades }: Stock): ChartEvent[] {
   return list;
 }
 
-/** Formulario para cambiar el stop y el objetivo. Las líneas del gráfico se mueven a la vez. */
-function LevelsForm(props: {
-  position: Position;
-  lowestStop: number;
+/** Campo de precio con lo que se ganaría o perdería si se vende ahí. */
+function PriceField(props: { title: string; value: number; help: string; onChange: (value: number) => void }) {
+  return (
+    <label>
+      <strong>{props.title}</strong>
+      <span className="field">
+        <input
+          type="number"
+          required
+          step={0.01}
+          min={0.01}
+          // Vacío mientras se borra para escribir otro número.
+          value={Number.isNaN(props.value) ? "" : Math.round(props.value * 100) / 100}
+          onChange={(event) => props.onChange(event.target.valueAsNumber)}
+        />
+        $
+      </span>
+      <small>{props.help}</small>
+    </label>
+  );
+}
+
+/** Texto con el resultado aproximado, sin contar comisiones. */
+const outcome = (levels: Levels, name: "stop" | "target", quantity: number) => {
+  const result = (levels[name] - levels.entry) * quantity;
+  return Number.isNaN(result) ? "—" : `Resultado aproximado: ${signedMoney(result)}`;
+};
+
+interface FormProps {
   draft: Levels | null;
   setDraft: (draft: Levels | null) => void;
   reload: () => Promise<void>;
-}) {
-  const { position, draft, setDraft } = props;
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const levels = draft ?? position;
+}
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setSaving(true);
+/** Envía un formulario: botón ocupado mientras tanto y mensaje de resultado al acabar. */
+function useSubmit() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  async function submit(action: () => Promise<unknown>, done: string) {
+    setBusy(true);
     try {
-      await api(`positions/${position.id}/levels`, "PUT", { stop: levels.stop, target: levels.target });
-      await props.reload();
-      setDraft(null);
-      setMessage({ ok: true, text: "Guardado. El agente venderá en estos precios." });
+      await action();
+      setMessage({ ok: true, text: done });
     } catch (cause) {
       setMessage({ ok: false, text: cause instanceof Error ? cause.message : "No se ha podido guardar." });
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   }
-  const field = (name: keyof Levels, title: string) => {
-    const result = (levels[name] - position.entry_price) * position.quantity;
-    return (
-      <label>
-        <strong>{title}</strong>
-        <span className="field">
-          <input
-            type="number"
-            required
-            step={0.01}
-            min={0.01}
-            // Vacío mientras se borra para escribir otro número.
-            value={Number.isNaN(levels[name]) ? "" : Math.round(levels[name] * 100) / 100}
-            onChange={(event) => {
-              setDraft({ stop: levels.stop, target: levels.target, [name]: event.target.valueAsNumber });
-              setMessage(null);
-            }}
-          />
-          $
-        </span>
-        <small>{Number.isNaN(result) ? "—" : <>Resultado aproximado: {signedMoney(result)}</>}</small>
-      </label>
-    );
-  };
+  return { busy, message, setMessage, submit };
+}
+
+/** Formulario para cambiar el stop y el objetivo. Las líneas del gráfico se mueven a la vez. */
+function LevelsForm({ position, lowestStop, draft, setDraft, reload }: FormProps & { position: Position; lowestStop: number }) {
+  const { busy, message, setMessage, submit } = useSubmit();
+  const levels = draft ?? positionLevels(position);
+  function change(part: Partial<Levels>) {
+    setDraft({ ...levels, ...part });
+    setMessage(null);
+  }
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void submit(async () => {
+      await api(`positions/${position.id}/levels`, "PUT", { stop: levels.stop, target: levels.target });
+      await reload();
+      setDraft(null);
+    }, "Guardado. El agente venderá en estos precios.");
+  }
 
   return (
-    <form className="levels" onSubmit={(event) => void save(event)}>
-      {field("stop", "Vender si baja a (stop)")}
-      {field("target", "Vender si sube a (objetivo)")}
+    <form className="levels" onSubmit={save}>
+      <PriceField title="Vender si baja a (stop)" value={levels.stop} help={outcome(levels, "stop", position.quantity)} onChange={(stop) => change({ stop })} />
+      <PriceField title="Vender si sube a (objetivo)" value={levels.target} help={outcome(levels, "target", position.quantity)} onChange={(target) => change({ target })} />
       <div className="levels-actions">
-        <button type="submit" className="primary" disabled={!draft || saving}>{saving ? "Guardando…" : "Guardar"}</button>
+        <button type="submit" className="primary" disabled={!draft || busy}>{busy ? "Guardando…" : "Guardar"}</button>
         {draft && <button type="button" onClick={() => { setDraft(null); setMessage(null); }}>Deshacer</button>}
       </div>
       <p role="status" className={message && !message.ok ? "down" : "note"}>
         {/* Al volver a arrastrar una línea, el aviso de guardado ya no vale. */}
         {message && !(message.ok && draft)
           ? message.text
-          : `Escribe el precio o arrastra las líneas del gráfico. Tu perfil de riesgo permite bajar el stop hasta ${money(props.lowestStop)}.`}
+          : `Escribe el precio o arrastra las líneas del gráfico. Tu perfil de riesgo permite bajar el stop hasta ${money(lowestStop)}.`}
       </p>
     </form>
   );
 }
 
+/** Orden de compra a un precio elegido: botón para crearla, formulario u orden que está esperando. */
+function OrderForm({ data, draft, setDraft, reload }: FormProps & { data: Stock }) {
+  const { order, suggested_order: suggested, ticker } = data;
+  const { busy, message, setMessage, submit } = useSubmit();
+  const [quantity, setQuantity] = useState(0);
+  const price = data.prices.at(-1)?.close ?? 0;
+  const status = message && <p role="status" className={message.ok ? "note" : "down"}>{message.text}</p>;
+
+  if (order) {
+    const cancel = () =>
+      submit(async () => {
+        await api(`orders/${order.id}/cancel`, "POST");
+        await reload();
+      }, "Orden cancelada.");
+    return (
+      <div className="levels">
+        <p>
+          <strong>Orden esperando:</strong> comprar {count(order.quantity)} {order.quantity === 1 ? "acción" : "acciones"} si baja a{" "}
+          {money(order.limit_price)}, con stop en {money(order.stop)} y objetivo en {money(order.target)}.
+        </p>
+        <button type="button" disabled={busy} onClick={() => void cancel()}>Cancelar orden</button>
+        {status}
+      </div>
+    );
+  }
+  if (!suggested) return null;
+  if (!draft) {
+    return (
+      <div className="levels">
+        <button
+          type="button"
+          className="primary"
+          onClick={() => {
+            setQuantity(suggested.quantity);
+            setDraft(orderLevels(suggested));
+            setMessage(null);
+          }}
+        >
+          Crear orden de compra
+        </button>
+        {status}
+      </div>
+    );
+  }
+
+  function change(part: Partial<Levels>) {
+    if (draft) setDraft({ ...draft, ...part });
+    setMessage(null);
+  }
+  function save(event: FormEvent) {
+    event.preventDefault();
+    if (!draft) return;
+    const body = { ticker, quantity, limit_price: draft.entry, stop: draft.stop, target: draft.target };
+    void submit(async () => {
+      await api("orders", "POST", body);
+      await reload();
+      setDraft(null);
+    }, "Orden creada. El agente comprará cuando llegue a ese precio.");
+  }
+  const total = quantity * draft.entry;
+  return (
+    <form className="levels" onSubmit={save}>
+      <label>
+        <strong>Acciones</strong>
+        <span className="field">
+          <input
+            type="number"
+            required
+            min={1}
+            step={1}
+            value={Number.isNaN(quantity) ? "" : quantity}
+            onChange={(event) => { setQuantity(event.target.valueAsNumber); setMessage(null); }}
+          />
+        </span>
+        <small>{Number.isNaN(total) ? "—" : `Unos ${money(total)}`}</small>
+      </label>
+      <PriceField
+        title="Comprar si baja a"
+        value={draft.entry}
+        help={Number.isNaN(draft.entry) ? "—" : `${signedPercent((draft.entry / price - 1) * 100)} respecto al precio actual`}
+        onChange={(entry) => change({ entry })}
+      />
+      <PriceField title="Vender si baja a (stop)" value={draft.stop} help={outcome(draft, "stop", quantity)} onChange={(stop) => change({ stop })} />
+      <PriceField title="Vender si sube a (objetivo)" value={draft.target} help={outcome(draft, "target", quantity)} onChange={(target) => change({ target })} />
+      <div className="levels-actions">
+        <button type="submit" className="primary" disabled={busy}>{busy ? "Creando…" : "Crear orden"}</button>
+        <button type="button" onClick={() => { setDraft(null); setMessage(null); }}>Descartar</button>
+      </div>
+      {status ?? (
+        <p className="note">
+          {draft.entry >= price
+            ? "Ya cotiza a ese precio o por debajo: el agente comprará en cuanto pueda, con la bolsa abierta."
+            : "Escribe los precios o arrastra las líneas del gráfico. Los valores iniciales son solo un punto de partida."}{" "}
+          La orden espera hasta que se cumpla o la canceles, y pasa por los mismos límites de riesgo que las compras del agente.
+        </p>
+      )}
+    </form>
+  );
+}
+
+const positionLevels = (position: Position): Levels => ({ entry: position.entry_price, stop: position.stop, target: position.target });
+const orderLevels = (order: OrderValues): Levels => ({ entry: order.limit_price, stop: order.stop, target: order.target });
+
 /** Ficha de una acción: gráfico, posición abierta, operaciones y decisiones. */
 export function StockView({ data, reload }: { data: Stock; reload: () => Promise<void> }) {
-  // Stop y objetivo elegidos pero sin guardar; null si no se han tocado.
+  // Precios elegidos pero sin guardar; null si no se han tocado.
   const [draft, setDraft] = useState<Levels | null>(null);
   const [range, setRange] = useState<(typeof ranges)[number][0]>("130");
   const [style, setStyle] = useState<(typeof styles)[number][0]>("line");
@@ -108,6 +228,9 @@ export function StockView({ data, reload }: { data: Stock; reload: () => Promise
   const last = prices.at(-1);
   const previous = prices.at(-2);
   const first = prices[0];
+  const { order, suggested_order: suggested } = data;
+  // Niveles guardados: los de la posición, los de la orden o, al crear una, los propuestos.
+  const saved = position ? positionLevels(position) : order ? orderLevels(order) : draft && suggested ? orderLevels(suggested) : null;
   const live = position !== null && !position.price_is_close;
 
   function back() {
@@ -198,9 +321,11 @@ export function StockView({ data, reload }: { data: Stock; reload: () => Promise
             ticker={data.ticker}
             prices={prices}
             events={events(data)}
-            position={position}
-            levels={draft ?? position}
-            onMove={(name, price) => position && setDraft({ stop: position.stop, target: position.target, ...draft, [name]: price })}
+            levels={draft ?? saved}
+            saved={saved}
+            entryLabel={position ? "Entrada" : "Comprar"}
+            movable={position ? ["stop", "target"] : draft ? ["entry", "stop", "target"] : []}
+            onMove={(name, price) => saved && setDraft({ ...saved, ...draft, [name]: price })}
             candles={style === "candles"}
           />
         ) : (
@@ -210,6 +335,7 @@ export function StockView({ data, reload }: { data: Stock; reload: () => Promise
           // La clave descarta lo que estuviera a medias si la posición cambia.
           <LevelsForm key={position.id} position={position} lowestStop={data.lowest_stop} draft={draft} setDraft={setDraft} reload={reload} />
         )}
+        {!position && <OrderForm data={data} draft={draft} setDraft={setDraft} reload={reload} />}
       </Panel>
 
       <Panel title={`Operaciones cerradas de ${data.ticker}`}>
