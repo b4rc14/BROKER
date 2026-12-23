@@ -20,6 +20,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Backtest experimental de rotación por momentum.
 - Panel de control web con login: resumen, cartera, operaciones, decisiones y ajustes.
 - Ficha de cada acción con gráfico de precios, operaciones y decisiones.
+- Stop y objetivo de cada posición modificables desde su ficha.
 - Modo de demostración del panel con precios reales.
 - Configuración de despliegue con systemd y copias de seguridad.
 
