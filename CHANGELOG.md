@@ -18,6 +18,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Agente autónomo 24/7 con calendario de la NYSE y órdenes de terminal.
 - Backtest con la composición histórica del S&P 500, sin sesgo de supervivencia.
 - Backtest experimental de rotación por momentum.
+- Estrategia de largo plazo con resultados de la SEC y su backtest (el agente aún no la usa).
+- Cálculo del reparto del capital entre estrategias, con transición gradual.
 - Panel de control web con login: resumen, cartera, operaciones, decisiones y ajustes.
 - Ficha de cada acción con gráfico de precios, operaciones y decisiones.
 - Stop y objetivo de cada posición modificables desde su ficha.
