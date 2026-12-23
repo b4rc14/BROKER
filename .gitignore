@@ -42,3 +42,6 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+
+# --- Python instalado por uv en el servidor (ver deploy/README.md) -----------
+.python/

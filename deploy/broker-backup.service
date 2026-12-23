@@ -1,0 +1,9 @@
+# Copia de seguridad del diario. La lanza broker-backup.timer.
+[Unit]
+Description=Copia de seguridad del diario de Broker
+
+[Service]
+Type=oneshot
+User=broker
+WorkingDirectory=/opt/broker
+ExecStart=/opt/broker/.venv/bin/broker backup
