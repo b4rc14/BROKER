@@ -218,6 +218,15 @@ La decisión se tomó con 2015-2022; 2023-2026 se miró una sola vez, después.
 - **No comprar acciones en mercado bajista**: no cumple.
 - **Lo que más pesa son las acciones elegidas**: ocupan entre el 59 % y el 82 % del dinero, así que el fondo solo actúa sobre el resto. Cuanto más dinero mueven las estrategias de corto plazo, más se aleja el resultado del índice.
 
+**Con un tope para las estrategias.** Las estrategias trabajan solo con el 30 % del dinero (hasta 10 posiciones de un 3 %) y el resto va al S&P 500. El 30 % se eligió antes de ver el resultado (`--share 30`):
+
+| | Ruptura 2015-22 | Ruptura 2023-26 | Momentum 2015-22 | Momentum 2023-26 |
+|---|---|---|---|---|
+| **Tope del 30 %, resto al S&P 500** | 6,6 % / −31 % | 14,7 % / −15 % | 7,8 % / −30 % | 15,2 % / −17 % |
+| Lo mismo con 100.000 $ en vez de 10.000 $ | 6,2 % / −31 % | 14,5 % / −15 % | 7,5 % / −30 % | 14,2 % / −17 % |
+
+Mejora mucho y sigue por debajo del índice. **No es que las estrategias acierten más**: es que mueven menos dinero. Estos periodos ya se habían mirado, así que no sirven para buscar el mejor porcentaje.
+
 No se ha simulado el tiempo que tarda en estar disponible el dinero de una venta, ni los impuestos de vender el fondo con ganancias.
 
 ### Estrategia de largo plazo (v2)
