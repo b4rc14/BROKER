@@ -3,13 +3,17 @@
 - Durante la sesión (`session_cycle`): vende lo que haya que vender y hace las compras
   que se decidieron tras el cierre anterior.
 - Tras el cierre (`closing_cycle`): busca señales con los precios definitivos del día, las
-  analiza, decide qué se comprará al día siguiente y actualiza el diario.
+  analiza, decide qué se comprará al día siguiente y actualiza el diario. Una vez al mes revisa
+  también la cartera de largo plazo.
+
+El capital tiene dos partes, corto y largo plazo, y cada una solo compra con su dinero.
 
 Son los mismos momentos que usa el backtest: señal al cierre y compra en la apertura siguiente.
 """
 
+import json
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
@@ -17,7 +21,21 @@ import pandas as pd
 
 from broker.analysis.engine import analyze
 from broker.brokers.base import Broker
-from broker.capital.sizing import position_size
+from broker.capital.allocation import (
+    LONG_TERM,
+    MIN_TRANSFER,
+    SLEEVES,
+    SaleCandidate,
+    Sleeve,
+    SleeveValue,
+    Transition,
+    available_transfer,
+    choose_sales,
+    plan_transition,
+    sleeve_of,
+)
+from broker.capital.sizing import CASH_BUFFER_RATE, position_size
+from broker.capital.sleeves import sleeve_account
 from broker.data.errors import DataSourceError
 from broker.data.events import CompanyEvents, EventSource
 from broker.data.quotes import QuoteSource
@@ -28,6 +46,7 @@ from broker.notifier.base import Notifier
 from broker.portfolio.exits import exit_reason, split_factor
 from broker.portfolio.orders import MANUAL, order_rejection
 from broker.risk.manager import AccountSnapshot, Order, RiskManager
+from broker.risk.profiles import long_term_profile
 from broker.scanner import scan_latest
 from broker.scheduler.market_calendar import (
     NEW_YORK,
@@ -37,6 +56,15 @@ from broker.scheduler.market_calendar import (
     sessions_held,
 )
 from broker.strategies.base import Strategy
+from broker.strategies.long_term.fundamental import (
+    FundamentalParams,
+    choose_portfolio,
+    explain,
+    levels,
+    scores,
+    sell_reason,
+)
+from broker.strategies.long_term.review import ReviewSource
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +78,14 @@ NEAR_CLOSE = timedelta(minutes=20)
 # Cambio de precio en un día tan grande que probablemente sea un split sin reflejar todavía.
 SUSPICIOUS_MOVE = 0.35
 
-REASON_LABELS = {"stop": "stop-loss", "target": "objetivo alcanzado", "time": "plazo máximo"}
+REASON_LABELS = {
+    "stop": "stop-loss",
+    "target": "objetivo alcanzado",
+    "time": "plazo máximo",
+    "thesis": "tesis invalidada",
+    "allocation": "cambio de reparto",
+}
+NEUTRAL_SCORE = 5.0  # para una posición que hoy no se puede puntuar
 
 
 class DataNotReadyError(Exception):
@@ -73,6 +108,8 @@ class Agent:
         strategies: Sequence[Strategy],
         watchlist: Sequence[str],
         trading_enabled: bool = True,
+        long_term: ReviewSource | None = None,
+        long_term_params: FundamentalParams | None = None,
     ) -> None:
         self._journal = journal
         self._prices = prices
@@ -84,6 +121,8 @@ class Agent:
         self._strategies = {strategy.name: strategy for strategy in strategies}
         self._watchlist = list(watchlist)
         self._trading_enabled = trading_enabled
+        self._long_term = long_term  # None: no se revisa la cartera de largo plazo
+        self._long_params = long_term_params or FundamentalParams()
         self._paused: frozenset[str] = frozenset()
         # Avisos y comprobaciones ya hechos hoy, para no repetirlos en cada ciclo.
         self._done_today: set[tuple[date, str]] = set()
@@ -105,6 +144,114 @@ class Agent:
         self._paused = frozenset(paused)
         self._trading_enabled = trading_enabled
 
+    # --- Reparto entre corto y largo plazo ----------------------------------------------------
+
+    def apply_allocation(self, long_share_pct: int, transition_days: int, now: datetime) -> None:
+        """Aplica un reparto nuevo. Con el mismo porcentaje no hace nada: cada parte se queda
+        con lo que gane o pierda."""
+        old = self._journal.long_share_pct
+        if long_share_pct == old:
+            return
+        day = now.astimezone(NEW_YORK).date()
+        values: dict[Sleeve, SleeveValue] = {}
+        for sleeve in SLEEVES:
+            part = self._sleeve_account(day, sleeve)
+            values[sleeve] = SleeveValue(part.cash, part.invested)
+        transition = plan_transition(
+            values, long_share_pct / 100, day, timedelta(days=transition_days)
+        )
+        note = f"reparto {100 - old}/{old} → {100 - long_share_pct}/{long_share_pct}"
+        if transition is not None:
+            transition = replace(transition, note=note)
+        self._journal.set_allocation(long_share_pct, transition)
+        amounts = f"corto {values['short'].total:.2f} $, largo {values['long'].total:.2f} $"
+        self._journal.record_config({"allocation": f"{note} (antes: {amounts})"}, now)
+        self._notifier.send(f"⚖️ Nuevo {note}. Antes: {amounts}.")
+        if transition is not None:
+            self._move_free_cash(transition)
+
+    def _move_free_cash(self, transition: Transition) -> Transition | None:
+        """Pasa el efectivo libre a la otra parte y devuelve lo que falta por mover."""
+        amount = available_transfer(transition, self._journal.sleeve_cash(transition.source))
+        remaining = self._journal.transfer(transition, amount) if amount > 0 else transition
+        if remaining is None:
+            self._notifier.send(f"⚖️ Cambio de reparto completado ({transition.note}).")
+            if transition.destination == "long":
+                # Con todo el dinero ya disponible, no se espera al mes siguiente para invertirlo.
+                self._journal.set_state("long_review", "")
+        return remaining
+
+    def _advance_transition(self, now: datetime, day: date) -> None:
+        """Continúa el cambio de reparto. Al acabar el plazo, vende lo que haga falta."""
+        transition = self._journal.transition
+        if transition is None:
+            return
+        remaining = self._move_free_cash(transition)
+        if remaining is None or day < remaining.deadline or not self._trading_enabled:
+            return
+        held = {
+            position.id: position
+            for position in self._journal.open_positions()
+            if sleeve_of(position.strategy) == remaining.source
+        }
+        if not held:
+            # Ha perdido valor desde el cambio: ya no queda nada más que pasar.
+            self._journal.end_transition()
+            self._notifier.send(f"⚖️ Cambio de reparto terminado ({transition.note}).")
+            return
+        candidates: list[SaleCandidate] = []
+        for position in held.values():
+            try:
+                price = self._fresh_price(position.ticker, now)
+            except DataSourceError as exc:
+                logger.warning("No se puede vender %s: %s", position.ticker, exc)
+                continue
+            if abs(price / position.reference_close - 1) > SUSPICIOUS_MOVE:
+                continue  # posible split: `_watch_position` ya ha avisado
+            gain = position.quantity * (price - position.entry_price)
+            score = self._current_score(position, day)
+            candidates.append(SaleCandidate(position.id, position.quantity, price, score, gain))
+        prices = {item.id: item.price for item in candidates}
+        costs = self._broker.commission_rate + CASH_BUFFER_RATE
+        for sale in choose_sales(candidates, remaining.remaining, costs):
+            position = held[sale.position_id]
+            price = prices[sale.position_id]
+            sold = self._sell(
+                position, sale.quantity, price, "allocation", now, day, note=remaining.note
+            )
+            if not sold:
+                continue
+            pending = self._move_free_cash(remaining)
+            if pending is None:
+                return
+            remaining = pending
+
+    def _current_score(self, position: Position, day: date) -> float:
+        """Puntuación de hoy (0 a 10) de una posición, para decidir cuál vender antes."""
+        if sleeve_of(position.strategy) == "long":
+            saved = json.loads(self._journal.get_state("long_scores") or "{}")
+            return float(saved.get(position.ticker, NEUTRAL_SCORE))
+        # Una orden puesta a mano no tiene estrategia: se analiza con la de corto plazo.
+        strategy = self._strategies.get(position.strategy) or next(iter(self._strategies.values()))
+        session = previous_session(day)
+        prices = self._closed_prices(position.ticker, session)
+        if prices is None:
+            return NEUTRAL_SCORE
+        return analyze(
+            ticker=position.ticker,
+            prices=prices,
+            stop=position.stop,
+            target=position.target,
+            strategy=strategy,
+            events=self._company_events(position.ticker, session),
+            today=session,
+        ).score
+
+    def _is_giving_money(self, strategy: str) -> bool:
+        """Mientras una parte tiene que ceder dinero, no abre posiciones nuevas."""
+        transition = self._journal.transition
+        return transition is not None and transition.source == sleeve_of(strategy)
+
     # --- Durante la sesión ------------------------------------------------------------------
 
     def session_cycle(self, now: datetime) -> None:
@@ -114,6 +261,7 @@ class Agent:
         # Primero las ventas: limitan pérdidas y liberan efectivo.
         for position in self._journal.open_positions():
             self._watch_position(position, now, day)
+        self._advance_transition(now, day)
         for decision in self._journal.decisions("pending"):
             self._try_buy(decision, now, day)
         # Con la operativa desactivada, las órdenes puestas a mano esperan.
@@ -153,35 +301,64 @@ class Agent:
             stop=position.stop,
             target=position.target,
             sessions=sessions_held(position.opened_at.astimezone(NEW_YORK).date(), day),
-            # Lo comprado a mano no tiene plazo: solo se vende por el stop o el objetivo.
+            # Lo comprado a mano y el largo plazo no tienen plazo máximo.
             max_sessions=None
-            if position.strategy == MANUAL
+            if position.strategy in (MANUAL, LONG_TERM)
             else self._strategies[position.strategy].max_holding_days,
             near_close=now >= session_close(day) - NEAR_CLOSE,
         )
-        if reason is None:
+        if reason is not None:
+            self._sell(position, position.quantity, price, reason, now, day)
             return
+        # Ventas decididas en la última revisión de largo plazo.
+        pending = json.loads(self._journal.get_state("long_sells") or "{}")
+        if str(position.id) in pending:
+            note = pending[str(position.id)]
+            self._sell(position, position.quantity, price, "thesis", now, day, note=note)
 
-        order = Order("sell", position.ticker, position.quantity, price)
+    def _sell(
+        self,
+        position: Position,
+        quantity: int,
+        price: float,
+        reason: str,
+        now: datetime,
+        day: date,
+        *,
+        note: str = "",
+    ) -> bool:
+        """Vende toda la posición o una parte. Devuelve False si el riesgo la bloquea."""
+        order = Order("sell", position.ticker, quantity, price)
         verdict = self._risk.check(order, self._account(day))
         if not verdict.passed:
             logger.error("Venta de %s bloqueada: %s", position.ticker, verdict)
-            return
+            return False
         fill = self._broker.execute(order, verdict, now)
         trade = self._journal.close_position(
-            position, fill, reason=reason, fx=self._eurusd(day), kind=self._broker.name
+            position, fill, reason=reason, fx=self._eurusd(day), kind=self._broker.name, note=note
         )
         icon = "🟢" if trade.pnl > 0 else "🔴"
-        self._notifier.send(
-            f"{icon} He cerrado {trade.ticker} con {trade.return_pct:+.1f} % "
-            f"({trade.pnl:+.2f} $) · {REASON_LABELS[reason]}"
+        action = (
+            "He cerrado" if quantity == position.quantity else f"He vendido {quantity} acciones de"
         )
+        detail = f" ({note})" if note else ""
+        self._notifier.send(
+            f"{icon} {action} {trade.ticker} con {trade.return_pct:+.1f} % "
+            f"({trade.pnl:+.2f} $) · {REASON_LABELS[reason]}{detail}"
+        )
+        return True
 
     def _try_buy(self, decision: Decision, now: datetime, day: date) -> None:
         """Ejecuta una compra pendiente, o la cancela explicando el motivo."""
         # El ajuste ha podido cambiar desde que se tomó la decisión.
         if not self._trading_enabled or decision.strategy in self._paused:
             self._cancel(decision, "operativa desactivada o estrategia en pausa")
+            return
+        if self._is_giving_money(decision.strategy):
+            self._cancel(decision, "cambio de reparto en curso")
+            return
+        if decision.ticker in self._held_tickers():
+            self._cancel(decision, "ya está en cartera")
             return
         expired = now > session_open(day) + ENTRY_WINDOW
         if decision.signal_date != previous_session(day) or expired:
@@ -201,13 +378,15 @@ class Agent:
             self._cancel(decision, f"el precio ({price:.2f}) ha saltado el stop o el objetivo")
             return
 
-        account = self._account(day)
-        quantity = self._size(price, decision.stop, account)
+        sleeve = sleeve_of(decision.strategy)
+        risk = self._risk_for(sleeve)
+        account = self._sleeve_account(day, sleeve)
+        quantity = self._size(price, decision.stop, account, risk)
         if quantity == 0:
             self._cancel(decision, "no hay hueco en la cartera para una sola acción")
             return
         order = Order("buy", decision.ticker, quantity, price, decision.stop, decision.target)
-        verdict = self._risk.check(order, account)
+        verdict = risk.check(order, account)
         if not verdict.passed:
             self._cancel(decision, f"riesgo: {'; '.join(verdict.reasons)}")
             return
@@ -253,7 +432,14 @@ class Agent:
             self._cancel_order(order, f"el precio ({price:.2f} $) ya está por debajo del stop", now)
             return
 
-        account = self._account(day)
+        if self._is_giving_money(MANUAL):
+            self._warn_order(order, day, "cambio de reparto en curso")
+            return
+        if order.ticker in self._held_tickers():
+            self._warn_order(order, day, "ya está en cartera")
+            return
+
+        account = self._sleeve_account(day, "short")
         request = Order("buy", order.ticker, order.quantity, price, order.stop, order.target)
         reason = order_rejection(request, account, self._risk, self._broker.commission_rate)
         if reason is not None:
@@ -309,6 +495,7 @@ class Agent:
                 frames[ticker] = frame
         logger.info("Cierre del %s: %d de %d activos", day, len(frames), len(self._watchlist))
 
+        short_account = self._sleeve_account(day, "short")
         for strategy in self._strategies.values():
             if strategy.name in self._paused:
                 continue
@@ -319,10 +506,11 @@ class Agent:
                     prices=frames[str(signal.ticker)],
                     stop=float(str(signal.stop)),
                     target=float(str(signal.target)),
-                    account=account,
+                    account=short_account,
                     day=day,
                     now=now,
                 )
+        self._review_long_term(day, now)
         evaluate_decisions(self._journal, self._prices, BENCHMARK, day)
         self._notifier.send(self.daily_summary(day, len(frames)))
 
@@ -351,31 +539,146 @@ class Agent:
         )
         reason = analysis.rejection(self._risk.profile.min_score)
         if reason is None:
-            reason = self._risk_rejection(ticker, price, stop, target, account)
+            reason = self._risk_rejection(strategy.name, ticker, price, stop, target, account)
+        self._record(
+            strategy=strategy.name,
+            ticker=ticker,
+            rejection=reason,
+            accepted="supera el análisis y el riesgo",
+            score=analysis.score,
+            reasoning={"components": analysis.components, "details": analysis.details},
+            price=price,
+            stop=stop,
+            target=target,
+            day=day,
+            now=now,
+        )
 
+    def _record(
+        self,
+        *,
+        strategy: str,
+        ticker: str,
+        rejection: str | None,
+        accepted: str,
+        score: float,
+        reasoning: Mapping[str, object],
+        price: float,
+        stop: float,
+        target: float,
+        day: date,
+        now: datetime,
+    ) -> None:
+        """Guarda la decisión: descartada, pendiente de comprar o solo registrada."""
+        reason = rejection
         if reason is not None:
             status = "discarded"
         elif self._trading_enabled:
-            status, reason = "pending", "supera el análisis y el riesgo"
+            status, reason = "pending", accepted
         else:
             status, reason = "recorded", "modo solo registrar"
         self._journal.add_decision(
             at=now,
             signal_date=day,
             ticker=ticker,
-            strategy=strategy.name,
+            strategy=strategy,
             status=status,
             reason=reason,
-            score=analysis.score,
-            reasoning={"components": analysis.components, "details": analysis.details},
+            score=score,
+            reasoning=reasoning,
             price=price,
             stop=stop,
             target=target,
         )
-        logger.info("%s: %s (%.1f) · %s", ticker, status, analysis.score, reason)
+        logger.info("%s: %s (%.1f) · %s", ticker, status, score, reason)
+
+    def _review_long_term(self, day: date, now: datetime) -> None:
+        """Revisa la cartera de largo plazo una vez al mes: qué vender y qué comprar mañana."""
+        account = self._sleeve_account(day, "long")
+        if self._long_term is None or account.equity < MIN_TRANSFER:
+            return
+        params = self._long_params
+        last = self._journal.get_state("long_review")
+        # `sessions_held` cuenta los dos extremos.
+        if last and sessions_held(date.fromisoformat(last), day) <= params.review_days:
+            return
+        held = {
+            position.ticker: position
+            for position in self._journal.open_positions()
+            if sleeve_of(position.strategy) == "long"
+        }
+        try:
+            data = self._long_term.load(day, held)
+        except DataSourceError as exc:
+            logger.warning("Revisión de largo plazo aplazada: %s", exc)
+            self._notify_once(day, "long", f"⚠️ Revisión de largo plazo aplazada: {exc}")
+            return
+
+        # Lo que hoy no se ha podido consultar se mantiene y sigue ocupando su hueco.
+        unknown = {ticker for ticker in held if ticker in data.failed}
+        sells: dict[str, str] = {}
+        for ticker, position in held.items():
+            if ticker in unknown:
+                continue
+            company = data.companies.get(ticker)
+            if company is None:
+                sells[ticker] = "sin resultados recientes o fuera del índice"
+            elif reason := sell_reason(company, params):
+                sells[ticker] = reason
+            else:
+                self._journal.raise_target(position, levels(company, params)[1])
+        points = {ticker: value * 10 for ticker, value in scores(data.companies).items()}
+        self._journal.set_state(
+            "long_sells", json.dumps({str(held[ticker].id): why for ticker, why in sells.items()})
+        )
+        self._journal.set_state(
+            "long_scores", json.dumps({t: points[t] for t in held if t in points})
+        )
+
+        if LONG_TERM not in self._paused and not self._is_giving_money(LONG_TERM):
+            # Mañana se vende antes de comprar: se cuenta ya con ese dinero y esos huecos.
+            after = replace(
+                account,
+                cash=account.cash + sum(account.position_values[ticker] for ticker in sells),
+                position_values={
+                    t: value for t, value in account.position_values.items() if t not in sells
+                },
+            )
+            slots = replace(params, positions=params.positions - len(unknown))
+            for ticker in choose_portfolio(data.companies, held.keys() - unknown, slots):
+                if ticker in held:
+                    continue
+                company = data.companies[ticker]
+                stop, target = levels(company, params)
+                self._record(
+                    strategy=LONG_TERM,
+                    ticker=ticker,
+                    rejection=self._risk_rejection(
+                        LONG_TERM, ticker, company.price, stop, target, after
+                    ),
+                    accepted="crece, a un precio razonable y en tendencia alcista",
+                    score=points[ticker],
+                    reasoning={"details": explain(company)},
+                    price=company.price,
+                    stop=stop,
+                    target=target,
+                    day=day,
+                    now=now,
+                )
+        self._notifier.send(
+            f"🌳 Revisión de largo plazo: {len(data.companies)} empresas, {len(sells)} ventas"
+        )
+        # Al final: si algo falla a medias, la revisión se repite entera.
+        self._journal.set_state("long_review", day.isoformat())
 
     def _risk_rejection(
-        self, ticker: str, price: float, stop: float, target: float, account: AccountSnapshot
+        self,
+        strategy: str,
+        ticker: str,
+        price: float,
+        stop: float,
+        target: float,
+        account: AccountSnapshot,
     ) -> str | None:
         """Comprobación previa de riesgo: motivo para no comprar mañana, o None.
 
@@ -389,12 +692,15 @@ class Agent:
             buys_today=0,
             stopped=False,
         )
-        if ticker in account.position_values:
+        if ticker in self._held_tickers():
             return "riesgo: ya está en cartera"
-        quantity = self._size(price, stop, tomorrow)
+        if self._is_giving_money(strategy):
+            return "cambio de reparto en curso"
+        risk = self._risk_for(sleeve_of(strategy))
+        quantity = self._size(price, stop, tomorrow, risk)
         if quantity == 0:
             return "riesgo: no hay hueco en la cartera para una sola acción"
-        verdict = self._risk.check(Order("buy", ticker, quantity, price, stop, target), tomorrow)
+        verdict = risk.check(Order("buy", ticker, quantity, price, stop, target), tomorrow)
         return None if verdict.passed else "riesgo: " + "; ".join(verdict.reasons)
 
     def _mark_to_close(self, day: date) -> None:
@@ -421,6 +727,12 @@ class Agent:
             state,
             f"Capital: {account.equity:.2f} $ (efectivo {account.cash:.2f} $)",
         ]
+        if self._journal.long_share_pct or self._journal.transition:
+            for sleeve, name in zip(SLEEVES, ("Corto plazo", "Largo plazo"), strict=True):
+                part = self._sleeve_account(day, sleeve)
+                lines.append(f"{name}: {part.equity:.2f} $ (efectivo {part.cash:.2f} $)")
+        if transition := self._journal.transition:
+            lines.append(f"⚖️ Faltan por mover {transition.remaining:.2f} $ ({transition.note})")
         for position in self._journal.open_positions():
             change = (position.reference_close / position.entry_price - 1) * 100
             lines.append(f"• {position.ticker}: {position.quantity} acciones, {change:+.1f} %")
@@ -455,7 +767,6 @@ class Agent:
             values[position.ticker] = values.get(position.ticker, 0.0) + value
             quantities[position.ticker] = quantities.get(position.ticker, 0) + position.quantity
         monday = day - timedelta(days=day.weekday())
-        midnight = datetime.combine(day, datetime.min.time(), NEW_YORK)
         initial = self._journal.initial_capital
         return AccountSnapshot(
             cash=self._journal.cash,
@@ -463,17 +774,37 @@ class Agent:
             position_quantities=quantities,
             previous_day_equity=self._journal.equity_before(day) or initial,
             previous_week_equity=self._journal.equity_before(monday) or initial,
-            buys_today=self._journal.buys_between(midnight, midnight + timedelta(days=1), "short"),
             stopped=self._journal.stopped,
         )
 
-    def _size(self, price: float, stop: float, account: AccountSnapshot) -> int:
+    def _sleeve_account(self, day: date, sleeve: Sleeve) -> AccountSnapshot:
+        """Foto de una de las dos partes, con sus compras de hoy."""
+        midnight = datetime.combine(day, datetime.min.time(), NEW_YORK)
+        return sleeve_account(
+            self._account(day),
+            {item.ticker: item.strategy for item in self._journal.open_positions()},
+            sleeve,
+            cash=self._journal.sleeve_cash(sleeve),
+            buys_today=self._journal.buys_between(midnight, midnight + timedelta(days=1), sleeve),
+        )
+
+    def _risk_for(self, sleeve: Sleeve) -> RiskManager:
+        """Gestor de riesgo con los límites de esa parte."""
+        if sleeve == "short":
+            return self._risk
+        return RiskManager(long_term_profile(self._risk.profile), self._broker.commission_rate)
+
+    def _held_tickers(self) -> set[str]:
+        """Activos en cartera. Uno no puede estar en las dos partes a la vez."""
+        return {position.ticker for position in self._journal.open_positions()}
+
+    def _size(self, price: float, stop: float, account: AccountSnapshot, risk: RiskManager) -> int:
         """Acciones a comprar según el perfil de riesgo."""
         return position_size(
             account=account,
             price=price,
             stop=stop,
-            profile=self._risk.profile,
+            profile=risk.profile,
             commission_rate=self._broker.commission_rate,
         )
 
