@@ -86,6 +86,17 @@ class Journal:
     def close(self) -> None:
         self._db.close()
 
+    def backup(self, folder: Path, now: datetime) -> Path:
+        """Copia el diario a `folder`. Es seguro aunque el agente esté escribiendo."""
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"broker-{now:%Y%m%d-%H%M%S}.db"
+        copy = sqlite3.connect(path)
+        try:
+            self._db.backup(copy)
+        finally:
+            copy.close()
+        return path
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Agrupa varias escrituras: o se guardan todas o ninguna, aunque se corte la luz."""

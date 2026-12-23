@@ -5,10 +5,13 @@ Así el resto del código recibe un objeto con tipos y no tiene que tocar
 `os.environ` directamente. Las claves secretas solo viven en `.env`, nunca en el repo.
 """
 
+import math
 import os
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
+
+from broker.risk.profiles import PROFILES
 
 # Modos de funcionamiento permitidos. De momento solo la cuenta demo.
 # TODO: cuando llegue el momento (v4, en standby), valorar si se añade otro modo.
@@ -30,6 +33,9 @@ class Config:
     etoro_user_key: str
     telegram_bot_token: str
     telegram_chat_id: str
+    risk_profile: str
+    initial_capital: float
+    trading_enabled: bool
 
 
 def _require(name: str) -> str:
@@ -40,6 +46,27 @@ def _require(name: str) -> str:
             f"Falta la variable de entorno obligatoria '{name}'. "
             "Copia .env.example a .env y rellénala."
         )
+    return value
+
+
+def _choice(name: str, default: str, allowed: tuple[str, ...]) -> str:
+    """Devuelve una variable opcional que solo admite ciertos valores."""
+    value = os.getenv(name, "").strip().lower() or default
+    if value not in allowed:
+        raise ConfigError(f"{name}='{value}' no es válido. Valores permitidos: {allowed}.")
+    return value
+
+
+def _positive_number(name: str, default: str) -> float:
+    """Devuelve una variable opcional que tiene que ser un número mayor que cero."""
+    text = os.getenv(name, "").strip() or default
+    try:
+        value = float(text)
+    except ValueError:
+        value = 0.0
+    # `isfinite` descarta "nan" e "inf", que `float` acepta como números.
+    if not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"{name}='{text}' tiene que ser un número mayor que cero.")
     return value
 
 
@@ -64,4 +91,7 @@ def load_config() -> Config:
         etoro_user_key=os.getenv("ETORO_USER_KEY", ""),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
+        risk_profile=_choice("RISK_PROFILE", "moderate", tuple(PROFILES)),
+        initial_capital=_positive_number("INITIAL_CAPITAL", "10000"),
+        trading_enabled=_choice("TRADING_ENABLED", "true", ("true", "false")) == "true",
     )
