@@ -21,6 +21,7 @@ data/*.db-wal
 data/*.db-shm
 data/backups/
 data/prices/
+data/universe/
 backtest/results/
 
 # --- Cachés de herramientas --------------------------------------------------
