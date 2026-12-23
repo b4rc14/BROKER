@@ -23,6 +23,8 @@ class FundamentalParams:
     max_hold_pe: float = 60.0  # ...y a partir del cual se vende, por valoración excesiva
     # Se vende si el margen cae por debajo de esta parte del que había hace un año.
     min_margin_ratio: float = 0.8
+    # Red de seguridad ante un desplome. No está en el backtest, que solo vende en las revisiones.
+    stop_loss: float = 0.35
     max_age_days: int = 200  # unos resultados más antiguos ya no dicen cómo va la empresa
 
 
@@ -83,8 +85,8 @@ def sell_reason(company: Company, params: FundamentalParams) -> str | None:
     return None
 
 
-def rank(companies: Mapping[str, Company]) -> list[str]:
-    """Ordena de mejor a peor: media del puesto en crecimiento de ingresos y en precio barato."""
+def scores(companies: Mapping[str, Company]) -> dict[str, float]:
+    """Puntuación de 0 a 1: media del puesto en crecimiento de ingresos y en precio barato."""
     table = pd.DataFrame(
         {
             ticker: {
@@ -95,10 +97,36 @@ def rank(companies: Mapping[str, Company]) -> list[str]:
         }
     ).T
     if table.empty:
-        return []
+        return {}
     # Se usa el puesto y no el valor: un crecimiento del 300 % por una compra no lo domina todo.
     score = table.rank(pct=True).mean(axis=1)
-    return list(score.sort_values(ascending=False, kind="stable").index)
+    return {str(ticker): float(value) for ticker, value in score.items()}
+
+
+def rank(companies: Mapping[str, Company]) -> list[str]:
+    """Ordena de mejor a peor puntuación; a igualdad, por orden alfabético."""
+    points = scores(companies)
+    return sorted(points, key=lambda ticker: (-points[ticker], ticker))
+
+
+def levels(company: Company, params: FundamentalParams) -> tuple[float, float]:
+    """Stop amplio y objetivo. El objetivo es el precio al que el PER sería excesivo."""
+    return (
+        company.price * (1 - params.stop_loss),
+        company.price * company.earnings_yield * params.max_hold_pe,
+    )
+
+
+def explain(company: Company) -> list[str]:
+    """Tesis de la compra, para el diario."""
+    data = company.fundamentals
+    return [
+        f"Ingresos: {data.revenue_growth:+.1%} en un año.",
+        f"Margen: {data.net_margin:.1%} (hace un año, {data.net_margin_year_ago:.1%}).",
+        f"PER: {1 / company.earnings_yield:.1f}.",
+        f"Precio: {company.price / company.trend - 1:+.1%} sobre su media de fondo.",
+        f"Resultados hasta el {data.period_end}, presentados el {data.filed}.",
+    ]
 
 
 def choose_portfolio(

@@ -1,6 +1,6 @@
 """Perfiles de riesgo: los límites que se aplican a cada orden."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -85,3 +85,19 @@ PROFILES: dict[str, RiskProfile] = {
         ),
     )
 }
+
+
+def long_term_profile(profile: RiskProfile) -> RiskProfile:
+    """Límites para largo plazo: más posiciones, más pequeñas y con el stop mucho más lejos.
+
+    Los porcentajes se aplican sobre la parte de largo plazo. La exposición y las pérdidas que
+    frenan las compras son las del perfil elegido, y los topes duros también se comprueban aquí.
+    """
+    return replace(
+        profile,
+        max_position_pct=0.05,
+        max_open_positions=20,
+        max_buys_per_day=20,  # la primera cartera se compra entera en un día
+        max_stop_distance_pct=0.35,
+        risk_per_trade=0.02,  # 5 % de peso con un stop al 35 % arriesga un 1,75 %
+    )

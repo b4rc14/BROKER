@@ -43,10 +43,17 @@ class AgentSettings:
     trading_enabled: bool = True  # False: solo registra lo que habría hecho
     breakout_enabled: bool = True  # False: la estrategia no busca compras nuevas
     breakout: BreakoutParams = field(default_factory=BreakoutParams)
+    long_term_enabled: bool = True  # False: largo plazo no compra, pero sigue vendiendo
+    long_share_pct: int = 0  # parte del capital para largo plazo; el resto es de corto
+    transition_days: int = 14  # plazo para pasar el dinero de una parte a la otra
 
     def __post_init__(self) -> None:
         if self.risk_profile not in PROFILES:
             raise SettingsError(f"Perfil de riesgo desconocido: {self.risk_profile}")
+        if not 0 <= self.long_share_pct <= 100:
+            raise SettingsError("El reparto tiene que estar entre 0 y 100 %.")
+        if not 1 <= self.transition_days <= 90:
+            raise SettingsError("La transición tiene que durar entre 1 y 90 días.")
         for item in fields(BreakoutParams):
             value = getattr(self.breakout, item.name)
             low, high = BREAKOUT_LIMITS[item.name]
