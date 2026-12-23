@@ -21,6 +21,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Panel de control web con login: resumen, cartera, operaciones, decisiones y ajustes.
 - Ficha de cada acción con gráfico de precios, operaciones y decisiones.
 - Stop y objetivo de cada posición modificables desde su ficha.
+- Órdenes de compra a un precio elegido a mano.
 - Modo de demostración del panel con precios reales.
 - Configuración de despliegue con systemd y copias de seguridad.
 
