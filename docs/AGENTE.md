@@ -49,6 +49,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run broker backup` | Copia del diario |
 | `uv run python -m broker.scanner` | Señales de hoy, sin guardar nada |
 | `uv run python backtest/run_breakout.py` | Backtest de la estrategia |
+| `uv run python backtest/run_historical.py` | Backtest sin sesgo, con las empresas que había en el S&P 500 en cada momento |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
 
 La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
@@ -68,8 +69,25 @@ La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo s
 | Operaciones (ganadoras) | 1.667 (48 %) | — |
 
 - **La estrategia no bate al índice.** Cae menos, pero gana menos de la mitad.
-- **El resultado real sería aún peor**: la lista son las 50 mayores empresas de *hoy*, es decir, las que ya sabemos que subieron (sesgo de supervivencia).
+- **Ese 6 % está inflado**: la lista son las 50 mayores empresas de *hoy*, es decir, las que ya sabemos que subieron (sesgo de supervivencia). Ver el apartado siguiente.
 - **La puntuación del análisis no predice el resultado**: en 1.521 señales pasadas, su correlación con la ganancia es −0,03. Los pesos no se han ajustado para mejorarla, porque optimizar con los mismos datos con los que se mide da resultados falsos.
+
+### Sin sesgo de supervivencia
+
+`run_historical.py` repite el backtest comprando solo empresas que estaban en el S&P 500 ese día (composición de [fja05680/sp500](https://github.com/fja05680/sp500), licencia MIT). Como hay más señales que huecos en la cartera, se prueban 10 órdenes de compra al azar.
+
+| 2015 – 2026 | Rentabilidad anual | Peor caída | Último año |
+|---|---|---|---|
+| S&P 500 (SPY) | 13,0 % | −33,7 % | 7,6 % |
+| Todas las empresas a partes iguales | 11,7 % | −40,1 % | 13,0 % |
+| **Estrategia de ruptura (media)** | **2,4 %** | −28,8 % | 5,7 % |
+| Peor / mejor de las 10 pruebas | 0,7 % / 5,1 % | −33,6 % / −24,1 % | −8,1 % / 20,2 % |
+
+- **La estrategia no tiene ventaja**: ninguna de las 10 pruebas se acerca al índice a largo plazo.
+- **Un solo año no demuestra nada**: con las mismas reglas, el último año va del −8 % al +20 % solo por el orden de compra.
+- **Queda algo de sesgo**: Yahoo no tiene precios de 119 de las 746 empresas. Se cubre el 77 % del índice en 2015 y más del 90 % desde 2021.
+
+También se probó, ajustando solo con datos hasta diciembre de 2025, a quitar el objetivo, mantener 40 sesiones y priorizar las acciones más fuertes. Mejoraba mucho el pasado (17–19 % anual con las 50 de hoy), pero en el último año, reservado como examen, perdió un 3,7 %. Se descartó.
 
 ## Limitaciones conocidas
 

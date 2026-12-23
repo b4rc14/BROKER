@@ -16,6 +16,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Diario en SQLite con evaluación automática de las decisiones e informes.
 - Avisos y botón de parada por Telegram.
 - Agente autónomo 24/7 con calendario de la NYSE y órdenes de terminal.
+- Backtest con la composición histórica del S&P 500, sin sesgo de supervivencia.
 - Configuración de despliegue con systemd y copias de seguridad.
 
 ### Corregido
