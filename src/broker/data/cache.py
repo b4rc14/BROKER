@@ -12,6 +12,23 @@ from broker.data.sources.base import PRICE_COLUMNS, PriceSource
 
 logger = logging.getLogger(__name__)
 
+# Diferencia relativa a partir de la cual dos cierres del mismo día son de escalas distintas.
+SCALE_TOLERANCE = 1e-4
+
+
+def _has_business_days(start: date, end: date) -> bool:
+    """Indica si hay algún día laborable entre las dos fechas (ambas incluidas)."""
+    return len(pd.bdate_range(start, end)) > 0
+
+
+def _same_scale(cached: pd.DataFrame, new: pd.DataFrame) -> bool:
+    """Comprueba que los días repetidos tienen el mismo cierre en la caché y en lo nuevo."""
+    common = cached.index.intersection(new.index)
+    if common.empty:
+        return True
+    old_close, new_close = cached.loc[common, "close"], new.loc[common, "close"]
+    return bool(((new_close / old_close - 1).abs() <= SCALE_TOLERANCE).all())
+
 
 class CachedPriceSource:
     """Envuelve otra fuente y guarda en disco los precios ya descargados. Cumple `PriceSource`."""
@@ -36,13 +53,23 @@ class CachedPriceSource:
         if cached is None:
             parts = [self._source.get_daily_prices(ticker, start, end)]
         else:
-            parts = [cached]
             first = pd.Timestamp(cached.index[0]).date()
             last = pd.Timestamp(cached.index[-1]).date()
-            if start < first:
-                parts += self._fetch_gap(ticker, start, first - timedelta(days=1))
-            if end > last:
-                parts += self._fetch_gap(ticker, last + timedelta(days=1), end)
+            # Cada tramo nuevo incluye un día que ya está guardado: sirve para comparar.
+            new_parts: list[pd.DataFrame] = []
+            if start < first and _has_business_days(start, first - timedelta(days=1)):
+                new_parts += self._fetch_gap(ticker, start, first)
+            if end > last and _has_business_days(last + timedelta(days=1), end):
+                new_parts += self._fetch_gap(ticker, last, end)
+
+            if all(_same_scale(cached, part) for part in new_parts):
+                parts = [cached, *new_parts]
+            else:
+                # Ha habido un split o un dividendo: la fuente ha recalculado todo el pasado y
+                # mezclar ambas escalas crearía saltos falsos. Se descarga el histórico entero.
+                logger.info("Precios de %s reajustados por la fuente: se renueva la caché", ticker)
+                full_start, full_end = min(start, first), max(end, last)
+                parts = [self._source.get_daily_prices(ticker, full_start, full_end)]
 
         frame = pd.concat(parts)
         frame = frame[~frame.index.duplicated(keep="last")].sort_index()
@@ -54,9 +81,7 @@ class CachedPriceSource:
         return result
 
     def _fetch_gap(self, ticker: str, start: date, end: date) -> list[pd.DataFrame]:
-        """Descarga un hueco de fechas; si no hay días laborables o datos, devuelve []."""
-        if len(pd.bdate_range(start, end)) == 0:
-            return []
+        """Descarga un hueco de fechas; si no hay datos, devuelve []."""
         try:
             return [self._source.get_daily_prices(ticker, start, end)]
         except DataSourceError as exc:

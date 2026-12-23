@@ -79,7 +79,8 @@ def test_only_missing_days_are_downloaded(tmp_path: Path) -> None:
     cached, fake = _cached(tmp_path)
     cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
     cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 12, 4))
-    assert fake.calls[1] == (date(2026, 11, 28), date(2026, 12, 4))
+    # Incluye el último día guardado (27) para comprobar que la escala no ha cambiado.
+    assert fake.calls[1] == (date(2026, 11, 27), date(2026, 12, 4))
 
 
 def test_weekend_does_not_trigger_download(tmp_path: Path) -> None:
@@ -94,3 +95,23 @@ def test_today_is_not_saved(tmp_path: Path) -> None:
     cached.get_daily_prices("AAPL", date(2026, 12, 1), TODAY)
     saved = pd.read_csv(tmp_path / "fake" / "AAPL.csv", index_col="date", parse_dates=["date"])
     assert saved.index[-1] == pd.Timestamp("2026-12-04")
+
+
+def test_split_refreshes_whole_history(tmp_path: Path) -> None:
+    """Tras un split 2x1 la fuente divide todo el pasado: no se pueden mezclar escalas."""
+
+    class SplitSource(FakeSource):
+        factor = 1.0
+
+        def get_daily_prices(self, ticker: str, start: date, end: date) -> pd.DataFrame:
+            frame = super().get_daily_prices(ticker, start, end)
+            frame["close"] = frame["close"] * self.factor
+            return frame
+
+    fake = SplitSource()
+    cached = CachedPriceSource(fake, tmp_path, today=lambda: TODAY)
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    fake.factor = 0.5
+    frame = cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 12, 4))
+    assert (frame["close"] == 5.25).all()
+    assert fake.calls[-1] == (date(2026, 11, 2), date(2026, 12, 4))
