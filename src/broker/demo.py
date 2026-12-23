@@ -27,6 +27,7 @@ from broker.scheduler.market_calendar import (
     session_open,
 )
 from broker.strategies.short_term.breakout import BreakoutStrategy
+from broker.strategies.short_term.trend_momentum import TrendMomentumStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def _replay(
         broker=broker,
         risk=RiskManager(PROFILES["moderate"], broker.commission_rate),
         notifier=SilentNotifier(),
-        strategies=[BreakoutStrategy()],
+        strategies=[BreakoutStrategy(), TrendMomentumStrategy()],
         watchlist=watchlist,
     )
     days = [start + timedelta(days=n) for n in range((end - start).days + 1)]

@@ -32,6 +32,8 @@ from broker.settings import (
     load_settings,
     save_settings,
 )
+from broker.strategies.catalog import INDEX, catalog
+from broker.strategies.choice import AUTO, CHOICES
 from broker.strategies.short_term.breakout import BreakoutParams
 
 COOKIE = "broker_session"
@@ -69,6 +71,7 @@ class SettingsBody(BaseModel):
     trading_enabled: bool
     breakout_enabled: bool
     breakout: BreakoutParams
+    momentum_enabled: bool
     long_term_enabled: bool
     long_share_pct: int
     transition_days: int
@@ -226,7 +229,46 @@ def create_app(options: PanelOptions) -> FastAPI:
                     profile,
                     COMMISSION_RATE,
                 )
-            return {"tickers": tickers, "order": order, "suggested_order": suggested} | result
+            return {
+                "tickers": tickers,
+                "order": order,
+                "suggested_order": suggested,
+                "strategy_choice": journal.strategy_choices().get(ticker, AUTO),
+            } | result
+
+    @app.put("/api/stocks/{ticker}/strategy")
+    def put_strategy(
+        ticker: str, strategy: Annotated[str, Body(embed=True, max_length=30)]
+    ) -> dict[str, bool]:
+        """Elige qué estrategia puede comprar una acción. Lo que ya está en cartera no cambia."""
+        with open_journal() as journal:
+            if ticker not in queries.known_tickers(journal, options.watchlist):
+                raise HTTPException(404, "El agente no sigue esta acción.")
+            if strategy not in CHOICES:
+                raise HTTPException(422, "Esa estrategia no existe.")
+            journal.set_strategy_choice(ticker, strategy, datetime.now(UTC))
+        return {"ok": True}
+
+    @app.get("/api/strategies")
+    def strategies() -> dict[str, Any]:
+        with open_journal() as journal:
+            chosen = journal.strategy_choices()
+            open_positions = {item.ticker: item.strategy for item in journal.open_positions()}
+            return {
+                "strategies": [
+                    asdict(info) for info in catalog(load_settings(journal, options.config))
+                ],
+                "index": asdict(INDEX),
+                "long_capital": journal.long_share_pct > 0,
+                "stocks": [
+                    {
+                        "id": ticker,
+                        "choice": chosen.get(ticker, AUTO),
+                        "position": open_positions.get(ticker),
+                    }
+                    for ticker in queries.known_tickers(journal, options.watchlist)
+                ],
+            }
 
     @app.get("/api/orders")
     def orders() -> list[dict[str, Any]]:
@@ -316,6 +358,7 @@ def create_app(options: PanelOptions) -> FastAPI:
                 trading_enabled=body.trading_enabled,
                 breakout_enabled=body.breakout_enabled,
                 breakout=body.breakout,
+                momentum_enabled=body.momentum_enabled,
                 long_term_enabled=body.long_term_enabled,
                 long_share_pct=body.long_share_pct,
                 transition_days=body.transition_days,

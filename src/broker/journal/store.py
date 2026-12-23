@@ -163,6 +163,22 @@ class Journal:
             raise RuntimeError("La cuenta no está iniciada: falta llamar a `start_account`.")
         return float(value)
 
+    # --- Estrategia elegida para cada acción ------------------------------------------------
+
+    def strategy_choices(self) -> dict[str, str]:
+        """Acciones con una elección del usuario. Las demás las decide el agente («auto»)."""
+        return dict(json.loads(self.get_state("strategy_choices") or "{}"))
+
+    def set_strategy_choice(self, ticker: str, choice: str, at: datetime) -> None:
+        """Guarda la elección y la apunta en el historial de cambios."""
+        with self.transaction():
+            choices = self.strategy_choices()
+            old = choices.get(ticker, "auto")
+            choices[ticker] = choice
+            self.set_state("strategy_choices", json.dumps(choices))
+        for value in (old, choice):
+            self.record_config({f"strategy:{ticker}": value}, at)
+
     # --- Usuarios del panel -----------------------------------------------------------------
     # Aquí solo llegan contraseñas ya protegidas. La tabla no se puede leer con `rows`.
 

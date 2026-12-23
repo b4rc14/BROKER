@@ -47,6 +47,7 @@ from broker.settings import AgentSettings, load_settings
 from broker.strategies.long_term.fundamental import FundamentalParams
 from broker.strategies.long_term.review import IndexReviewSource
 from broker.strategies.short_term.breakout import BreakoutStrategy
+from broker.strategies.short_term.trend_momentum import TrendMomentumStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ def build_agent(config: Config, journal: Journal, notifier: Notifier) -> Agent:
         broker=broker,
         risk=RiskManager(PROFILES[config.risk_profile], broker.commission_rate),
         notifier=notifier,
-        strategies=[BreakoutStrategy()],
+        strategies=[BreakoutStrategy(), TrendMomentumStrategy()],
         watchlist=load_watchlist(),
         trading_enabled=config.trading_enabled,
         long_term=IndexReviewSource(
@@ -119,11 +120,12 @@ def apply_settings(agent: Agent, settings: AgentSettings) -> None:
     """Pasa al agente los ajustes elegidos en el panel."""
     agent.configure(
         risk=RiskManager(PROFILES[settings.risk_profile], SimulatedBroker().commission_rate),
-        strategies=[BreakoutStrategy(settings.breakout)],
+        strategies=[BreakoutStrategy(settings.breakout), TrendMomentumStrategy()],
         paused=[
             name
             for name, enabled in (
                 (BreakoutStrategy.name, settings.breakout_enabled),
+                (TrendMomentumStrategy.name, settings.momentum_enabled),
                 (LONG_TERM, settings.long_term_enabled),
             )
             if not enabled

@@ -43,6 +43,7 @@ class AgentSettings:
     trading_enabled: bool = True  # False: solo registra lo que habría hecho
     breakout_enabled: bool = True  # False: la estrategia no busca compras nuevas
     breakout: BreakoutParams = field(default_factory=BreakoutParams)
+    momentum_enabled: bool = True
     long_term_enabled: bool = True  # False: largo plazo no compra, pero sigue vendiendo
     long_share_pct: int = 0  # parte del capital para largo plazo; el resto es de corto
     transition_days: int = 14  # plazo para pasar el dinero de una parte a la otra

@@ -258,3 +258,13 @@ def test_same_stock_cannot_be_in_both_parts() -> None:
     decision = next(d for d in world.journal.decisions() if d.strategy == "fake")
     assert (decision.status, decision.reason) == ("discarded", "riesgo: ya está en cartera")
     assert pd.isna(world.journal.table("trades")["note"]).sum() == 0
+
+
+def test_long_term_respects_the_chosen_strategy() -> None:
+    world = LongWorld()
+    world.review.companies = {name: company() for name in ("AUTO", "MINE", "OTHER", "AAA")}
+    world.journal.set_strategy_choice("MINE", LONG_TERM, OPENING)
+    world.journal.set_strategy_choice("OTHER", "breakout", OPENING)
+    world.close_day()
+    bought = {d.ticker for d in world.journal.decisions("pending") if d.strategy == LONG_TERM}
+    assert bought == {"AUTO", "MINE"}  # AAA ya la va a comprar corto plazo
