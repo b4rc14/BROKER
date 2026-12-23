@@ -9,9 +9,11 @@ requires-python = ">=3.12"
 # Dependencias de ejecución: solo lo imprescindible para arrancar.
 # El resto (pandas, Telegram, FastAPI…) se añadirá con `uv add` cuando haga falta.
 dependencies = [
+    "fastapi>=0.168.4", # API del panel de control
     "numpy>=2.5.5",
     "pandas>=3.1.2",
     "python-dotenv>=1.2.4", # Carga las variables del archivo .env
+    "uvicorn>=0.58.0", # Servidor web que ejecuta la API
     "yfinance>=1.8.0",
 ]
 
@@ -22,6 +24,7 @@ broker = "broker.__main__:main"
 # Dependencias solo de desarrollo: no se instalan en el servidor de producción.
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0", # Lo necesitan los tests de la API
     "mypy>=2.4.1",    # Comprobador de tipos estático
     "pandas-stubs>=3.1.2.261202",
     "pytest>=9.2.0",  # Ejecutor de tests

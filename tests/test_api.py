@@ -1,0 +1,220 @@
+"""Tests de la API del panel: seguridad, datos y ajustes."""
+
+from collections.abc import Iterator
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from broker.api.app import COOKIE, PanelOptions, create_app
+from broker.api.auth import MAX_FAILURES, SESSION_DURATION, Auth, TooManyAttemptsError
+from broker.brokers.base import Fill
+from broker.config import Config
+from broker.journal.store import Journal
+from broker.settings import AgentSettings, SettingsError, load_settings, save_settings
+from broker.strategies.short_term.breakout import BreakoutParams
+
+PASSWORD = "una-clave-de-prueba"
+HEADERS = {"X-Broker-Panel": "1"}
+NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+CONFIG = Config(
+    broker_mode="demo",
+    log_level="INFO",
+    database_url="",
+    etoro_api_key="clave-etoro",
+    etoro_user_key="",
+    telegram_bot_token="token-telegram",
+    telegram_chat_id="",
+    risk_profile="moderate",
+    initial_capital=10_000.0,
+    trading_enabled=True,
+    panel_password=PASSWORD,
+    panel_domain="",
+)
+
+
+@pytest.fixture
+def database(tmp_path: Path) -> Path:
+    """Diario con una posición abierta (AAA) y una operación cerrada (BBB)."""
+    path = tmp_path / "broker.db"
+    journal = Journal(path)
+    journal.start_account(10_000.0)
+    for ticker in ("AAA", "BBB"):
+        journal.add_decision(
+            at=NOW,
+            signal_date=date(2026, 11, 30),
+            ticker=ticker,
+            strategy="breakout",
+            status="pending",
+            reason="supera el análisis",
+            score=7.0,
+            reasoning={"components": {"news": 5.0}, "details": ["texto"]},
+            price=100.0,
+            stop=95.0,
+            target=110.0,
+        )
+        decision = journal.decisions("pending")[0]
+        journal.open_position(decision, Fill("buy", ticker, 10, 100.0, 1.0, NOW), fx=1.0)
+    sold = journal.open_positions()[1]
+    fill = Fill("sell", "BBB", 10, 110.0, 1.0, NOW + timedelta(days=3))
+    journal.close_position(sold, fill, reason="target", fx=1.0, kind="simulated")
+    journal.set_last_price(journal.open_positions()[0].id, 105.0, NOW)
+    journal.set_state("eurusd", "1.0")
+    journal.record_equity(date(2026, 12, 1), cash=9_000, invested=1_000, benchmark_close=500)
+    journal.record_equity(date(2026, 12, 2), cash=9_000, invested=1_100, benchmark_close=550)
+    journal.close()
+    return path
+
+
+@pytest.fixture
+def client(database: Path, tmp_path: Path) -> Iterator[TestClient]:
+    app = create_app(PanelOptions(CONFIG, database, Auth(PASSWORD), tmp_path / "web"))
+    with TestClient(app, base_url="http://localhost", headers=HEADERS) as client:
+        yield client
+
+
+@pytest.fixture
+def logged(client: TestClient) -> TestClient:
+    assert client.post("/api/login", json={"password": PASSWORD}).status_code == 200
+    return client
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "overview"),
+        ("GET", "positions"),
+        ("GET", "equity"),
+        ("GET", "trades"),
+        ("GET", "decisions"),
+        ("GET", "settings"),
+        ("PUT", "settings"),
+        ("POST", "stop"),
+        ("POST", "resume"),
+        ("GET", "ruta-que-no-existe"),
+    ],
+)
+def test_everything_needs_login(client: TestClient, method: str, path: str) -> None:
+    assert client.request(method, f"/api/{path}").status_code == 401
+
+
+def test_login_and_logout(client: TestClient) -> None:
+    assert client.post("/api/login", json={"password": "otra"}).status_code == 401
+    response = client.post("/api/login", json={"password": PASSWORD})
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert client.get("/api/overview").status_code == 200
+    token = client.cookies[COOKIE]
+    client.post("/api/logout")
+    # La sesión muere en el servidor: tampoco vale una cookie copiada.
+    client.cookies.set(COOKIE, token)
+    assert client.get("/api/overview").status_code == 401
+
+
+def test_too_many_attempts_and_expiry() -> None:
+    auth = Auth(PASSWORD)
+    token = auth.login(PASSWORD, NOW)
+    assert auth.is_valid(token, NOW + SESSION_DURATION - timedelta(seconds=1))
+    assert not auth.is_valid(token, NOW + SESSION_DURATION)
+    for _ in range(MAX_FAILURES):
+        assert auth.login("mal", NOW) is None
+    with pytest.raises(TooManyAttemptsError):
+        auth.login(PASSWORD, NOW)
+    assert auth.login(PASSWORD, NOW + timedelta(minutes=5))
+
+
+def test_weak_password_is_rejected() -> None:
+    for password in ("", "corta"):
+        with pytest.raises(ValueError, match="PANEL_PASSWORD"):
+            Auth(password)
+
+
+def test_other_websites_cannot_act_for_me(logged: TestClient) -> None:
+    del logged.headers["X-Broker-Panel"]
+    assert logged.post("/api/stop").status_code == 403
+    response = logged.get("/api/overview", headers={"host": "malo.example"})
+    assert response.status_code == 400
+
+
+def test_secrets_are_never_sent(logged: TestClient) -> None:
+    for path in ("overview", "settings"):
+        text = logged.get(f"/api/{path}").text
+        for secret in (PASSWORD, "clave-etoro", "token-telegram"):
+            assert secret not in text
+
+
+def test_positions_and_overview(logged: TestClient) -> None:
+    (row,) = logged.get("/api/positions").json()
+    assert (row["ticker"], row["quantity"], row["entry_price"]) == ("AAA", 10, 100.0)
+    assert row["price"] == 105.0
+    assert row["pnl"] == pytest.approx(49.0)  # 50 $ menos la comisión de compra
+    overview = logged.get("/api/overview").json()
+    assert overview["realized"] == pytest.approx(98.0)
+    assert overview["unrealized"] == pytest.approx(49.0)
+    # Todo cuadra: capital inicial más ganancias realizadas y sin realizar.
+    assert overview["equity"] == pytest.approx(10_147.0)
+    assert overview["benchmark_return_pct"] == pytest.approx(10.0)
+    assert not overview["agent"]["alive"]
+
+
+def test_trades_equity_and_decisions(logged: TestClient) -> None:
+    trades = logged.get("/api/trades").json()
+    (trade,) = trades["trades"]
+    assert (trade["entry_price"], trade["exit_price"], trade["days"]) == (100.0, 110.0, 3)
+    assert trades["by_month"][0]["key"] == "2026-12"
+    assert trades["by_month"][0]["wins"] == 1
+    curve = logged.get("/api/equity").json()
+    assert curve[-1] == {"day": "2026-12-02", "account": 10_100.0, "benchmark": 11_000.0}
+    decision = logged.get("/api/decisions").json()[0]
+    assert decision["details"] == ["texto"]
+
+
+def test_stop_button(logged: TestClient, database: Path) -> None:
+    logged.post("/api/stop")
+    assert logged.get("/api/overview").json()["agent"]["stopped"]
+    journal = Journal(database)
+    assert journal.stopped
+    journal.close()
+    logged.post("/api/resume")
+    changes = logged.get("/api/settings").json()["changes"]
+    assert [change["new_value"] for change in changes] == ["False", "True"]
+
+
+def test_change_settings(logged: TestClient, database: Path) -> None:
+    settings = logged.get("/api/settings").json()["settings"]
+    settings["risk_profile"] = "conservative"
+    settings["breakout"]["stop_atr"] = 3.0
+    response = logged.put("/api/settings", json=settings)
+    assert sorted(response.json()["changed"]) == ["breakout.stop_atr", "risk_profile"]
+    journal = Journal(database)
+    loaded = load_settings(journal, CONFIG)
+    journal.close()
+    assert (loaded.risk_profile, loaded.breakout.stop_atr) == ("conservative", 3.0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"risk_profile": "sin-limites"},
+        {"max_exposure_pct": 5},
+        {"breakout": asdict(BreakoutParams()) | {"stop_atr": 500}},
+        {"breakout": asdict(BreakoutParams()) | {"max_holding_days": None}},
+    ],
+)
+def test_bad_settings_are_rejected(logged: TestClient, change: dict[str, object]) -> None:
+    settings = logged.get("/api/settings").json()["settings"]
+    assert logged.put("/api/settings", json=settings | change).status_code == 422
+    assert logged.get("/api/settings").json()["settings"] == settings
+
+
+def test_settings_default_to_env_and_reject_nan(tmp_path: Path) -> None:
+    journal = Journal(tmp_path / "x.db")
+    assert load_settings(journal, CONFIG) == AgentSettings()
+    save_settings(journal, AgentSettings(trading_enabled=False), NOW)
+    assert not load_settings(journal, CONFIG).trading_enabled
+    journal.close()
+    with pytest.raises(SettingsError):
+        AgentSettings(breakout=BreakoutParams(stop_atr=float("nan")))
