@@ -5,7 +5,7 @@ import pytest
 
 from broker.data.errors import DataSourceError
 from broker.data.sources.base import PRICE_COLUMNS
-from broker.data.sources.yahoo import normalize_yahoo_frame
+from broker.data.sources.yahoo import fill_missing_days, normalize_yahoo_frame
 
 
 def _raw_frame() -> pd.DataFrame:
@@ -47,3 +47,23 @@ def test_normalize_removes_timezone() -> None:
 def test_normalize_empty_frame_raises() -> None:
     with pytest.raises(DataSourceError):
         normalize_yahoo_frame(pd.DataFrame(), "TEST")
+
+
+def test_missing_day_is_rebuilt_from_hourly_bars() -> None:
+    day = pd.Timestamp("2026-12-22", tz="America/New_York")
+    nan = float("nan")
+    raw = pd.DataFrame(
+        {"Open": [nan], "High": [nan], "Low": [nan], "Close": [nan], "Volume": [500]}, index=[day]
+    )
+    hourly = pd.DataFrame(
+        {
+            "Open": [9.0, 10.0, 11.0],
+            "High": [9.5, 12.0, 11.5],
+            "Low": [8.0, 9.8, 10.5],
+            "Close": [9.0, 11.0, 11.2],
+        },
+        # La primera barra es del día anterior: no debe contar.
+        index=[day - pd.Timedelta(hours=9), day + pd.Timedelta(hours=9.5), day.replace(hour=15)],
+    )
+    filled = normalize_yahoo_frame(fill_missing_days(raw, hourly), "AAPL").iloc[0]
+    assert list(filled) == [10.0, 12.0, 9.8, 11.2, 500]
