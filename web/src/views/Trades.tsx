@@ -19,7 +19,7 @@ export const tradeColumns: Column<Trade>[] = [
     ),
   },
   { title: "En euros", numeric: true, cell: (row) => signedEuros(row.pnl_eur) },
-  { title: "Motivo", cell: (row) => label(row.reason) },
+  { title: "Motivo", cell: (row) => <span title={row.note || undefined}>{label(row.reason)}</span> },
   { title: "Días", numeric: true, cell: (row) => count(row.days) },
   { title: "Comisiones", numeric: true, cell: (row) => money(row.commissions) },
   { title: "Estrategia", cell: (row) => label(row.strategy) },
@@ -37,7 +37,7 @@ const results = [["all", "Todas"], ["gain", "Ganadoras"], ["loss", "Perdedoras"]
 function download(rows: Trade[]) {
   const fields = [
     "ticker", "strategy", "quantity", "entry_at", "entry_price", "exit_at", "exit_price",
-    "commissions", "entry_fx", "exit_fx", "pnl", "return_pct", "pnl_eur", "reason",
+    "commissions", "entry_fx", "exit_fx", "pnl", "return_pct", "pnl_eur", "reason", "note",
   ] as const;
   const text = (value: string | number | null) =>
     typeof value === "number" ? String(value).replace(".", ",") : (value ?? "");

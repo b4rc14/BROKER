@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, type RiskProfile, type Settings, type SettingsResponse } from "../api";
 import { label, moment, percent, score } from "../format";
 import { Empty, Panel, Table } from "../ui";
+import { AllocationFields } from "./Allocation";
 
 // Explicación y unidad de cada parámetro, en el orden en que se muestran.
 const parameters: [name: string, unit: string, help: string][] = [
@@ -65,7 +66,18 @@ export function SettingsView({ data, reload }: { data: SettingsResponse; reload:
             <input type="checkbox" checked={draft.breakout_enabled} onChange={(event) => change({ breakout_enabled: event.target.checked })} />
             <span><strong>Estrategia de ruptura (corto plazo)</strong><small>En pausa no busca compras nuevas, pero sigue vigilando lo que hay en cartera.</small></span>
           </label>
+          <label className="switch">
+            <input type="checkbox" checked={draft.long_term_enabled} onChange={(event) => change({ long_term_enabled: event.target.checked })} />
+            <span><strong>Estrategia de largo plazo</strong><small>Solo compra si tiene parte del capital. En pausa no compra, pero sigue vendiendo cuando toca.</small></span>
+          </label>
         </Panel>
+
+        <AllocationFields
+          saved={data.settings.long_share_pct}
+          share={draft.long_share_pct}
+          days={draft.transition_days}
+          change={change}
+        />
 
         <Panel title="Perfil de riesgo" note="Los topes duros están en el código y no se pueden cambiar desde aquí.">
           <div className="table-scroll">
@@ -138,7 +150,11 @@ export function SettingsView({ data, reload }: { data: SettingsResponse; reload:
           <button type="submit" className="primary" disabled={!changed || saving}>{saving ? "Guardando…" : "Guardar cambios"}</button>
           {changed && <button type="button" onClick={() => change(data.settings)}>Deshacer</button>}
           <p role="status" className={message && !message.ok ? "down" : "note"}>
-            {message?.text ?? (changed ? "Hay cambios sin guardar. Solo afectan a decisiones nuevas." : "")}
+            {message?.text ?? (!changed
+                ? ""
+                : draft.long_share_pct !== data.settings.long_share_pct
+                  ? "Hay cambios sin guardar. El nuevo reparto puede obligar a vender."
+                  : "Hay cambios sin guardar. Solo afectan a decisiones nuevas.")}
           </p>
         </div>
       </form>

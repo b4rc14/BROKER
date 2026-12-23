@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from broker.capital.allocation import LONG_TERM
 from broker.data.errors import DataSourceError
 from broker.data.sources.base import PriceSource
 from broker.journal.store import Journal
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 # Plazos en días naturales: 1 día, 1 semana, 1 mes y 3 meses.
 HORIZONS: tuple[int, ...] = (1, 7, 30, 91)
+LONG_TERM_HORIZONS = (*HORIZONS, 182, 365)  # en largo plazo, también a 6 y 12 meses
 
 
 def evaluate_decisions(
@@ -28,7 +30,7 @@ def evaluate_decisions(
     for decision in journal.decisions():
         due = [
             horizon
-            for horizon in HORIZONS
+            for horizon in (LONG_TERM_HORIZONS if decision.strategy == LONG_TERM else HORIZONS)
             if (decision.id, horizon) not in done
             and decision.signal_date + timedelta(days=horizon) <= last_session
         ]

@@ -41,10 +41,16 @@ const names: Record<string, string> = {
   // Estrategias
   breakout: "Ruptura",
   manual: "Orden tuya",
+  fundamental: "Largo plazo",
+  // Partes del capital
+  short: "Corto plazo",
+  long: "Largo plazo",
   // Motivos de venta
   stop: "Stop-loss",
   target: "Objetivo",
   time: "Plazo máximo",
+  thesis: "Tesis invalidada",
+  allocation: "Cambio de reparto",
   // Perfiles de riesgo
   conservative: "Conservador",
   moderate: "Moderado",
@@ -59,6 +65,9 @@ const names: Record<string, string> = {
   risk_profile: "Perfil de riesgo",
   trading_enabled: "Operar",
   breakout_enabled: "Estrategia de ruptura",
+  long_term_enabled: "Estrategia de largo plazo",
+  long_share_pct: "Capital para largo plazo (%)",
+  transition_days: "Días para mover el dinero",
   stopped: "Botón de parada",
   watchlist: "Lista de seguimiento",
   version: "Versión",

@@ -120,6 +120,10 @@ MIGRATIONS: tuple[str, ...] = (
     -- Una sola orden activa por acción.
     CREATE UNIQUE INDEX one_active_order ON orders (ticker) WHERE status = 'active';
     """,
+    """
+    -- Explicación de la venta: tesis invalidada, reparto anterior y nuevo…
+    ALTER TABLE trades ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    """,
 )
 
 

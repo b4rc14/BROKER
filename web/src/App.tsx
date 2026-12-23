@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   api,
+  type Allocation,
   type BuyOrder,
   type Decision,
   type EquityPoint,
@@ -15,6 +16,7 @@ import { moment } from "./format";
 import { useApi } from "./hooks";
 import { Login } from "./Login";
 import { Empty, Panel } from "./ui";
+import { AllocationPanel } from "./views/Allocation";
 import { DecisionsView } from "./views/Decisions";
 import { HomeView } from "./views/Home";
 import { OrdersTable, PositionsTable, pricesNote } from "./views/Portfolio";
@@ -111,6 +113,9 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
           <Loader<Position[]> path="positions" onExpired={onExpired}>
             {(rows) => <Panel title="Acciones en cartera" note={pricesNote(rows)}><PositionsTable rows={rows} full /></Panel>}
           </Loader>
+        )}
+        {tab === "cartera" && (
+          <Loader<Allocation> path="allocation" onExpired={onExpired}>{(data) => <AllocationPanel data={data} />}</Loader>
         )}
         {tab === "cartera" && (
           <Loader<BuyOrder[]> path="orders" onExpired={onExpired}>

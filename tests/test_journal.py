@@ -73,7 +73,7 @@ def test_buy_and_partial_sells(journal: Journal) -> None:
     _, position = _buy(journal)
     assert journal.cash == pytest.approx(8_999.0)
     assert journal.decisions()[0].status == "executed"
-    assert journal.buys_between(NOW, NOW + timedelta(days=1)) == 1
+    assert journal.buys_between(NOW, NOW + timedelta(days=1), "short") == 1
 
     # Vende 4 de 10 a 110 $: gana 40 $ menos 0,40 $ (compra) y 0,50 $ (venta).
     fill = Fill("sell", "AAA", 4, 110.0, 0.5, NOW + timedelta(days=2))

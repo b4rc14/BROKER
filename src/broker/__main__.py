@@ -8,20 +8,25 @@ import argparse
 import logging
 import signal
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 import uvicorn
 
 from broker import __version__
 from broker.api.app import PanelOptions, create_app
 from broker.api.auth import Auth
 from broker.brokers.simulated import SimulatedBroker
+from broker.capital.allocation import LONG_TERM
 from broker.config import Config, load_config
 from broker.data.cache import CachedPriceSource
 from broker.data.events import YahooEventSource
+from broker.data.market_value import MarketCloseSource
 from broker.data.quotes import YahooQuoteSource
+from broker.data.sources.sec import SecFactsSource
 from broker.data.sources.yahoo import YahooPriceSource
+from broker.data.universe import load_index_history
 from broker.data.watchlist import load_watchlist
 from broker.demo import INITIAL_CAPITAL, build_demo
 from broker.journal.report import decisions_report, equity_report, trades_report
@@ -35,6 +40,8 @@ from broker.scheduler.agent import Agent
 from broker.scheduler.market_calendar import NEW_YORK
 from broker.scheduler.runner import Runner
 from broker.settings import AgentSettings, load_settings
+from broker.strategies.long_term.fundamental import FundamentalParams
+from broker.strategies.long_term.review import IndexReviewSource
 from broker.strategies.short_term.breakout import BreakoutStrategy
 
 logger = logging.getLogger(__name__)
@@ -42,6 +49,9 @@ logger = logging.getLogger(__name__)
 PRICES_DIR = Path("data/prices")
 DEMO_DATABASE = Path("data/demo.db")
 WEB_FOLDER = Path("web/dist")
+UNIVERSE_DIR = Path("data/universe")
+FACTS_DIR = Path("data/fundamentals")
+CLOSES_DIR = Path("data/closes/live")  # aparte de los del backtest, que abarcan más años
 BACKUPS_DIR = Path("data/backups")
 
 COMMANDS = {
@@ -68,12 +78,13 @@ def build_notifier(config: Config) -> Notifier:
 def build_agent(config: Config, journal: Journal, notifier: Notifier) -> Agent:
     """Crea el agente con sus piezas reales. Es el único sitio donde se eligen."""
     broker = SimulatedBroker()
+    # «Hoy» es el día de Nueva York: en el servidor puede ser ya el día siguiente.
+    prices = CachedPriceSource(
+        YahooPriceSource(), PRICES_DIR, today=lambda: datetime.now(NEW_YORK).date()
+    )
     return Agent(
         journal=journal,
-        # «Hoy» es el día de Nueva York: en el servidor puede ser ya el día siguiente.
-        prices=CachedPriceSource(
-            YahooPriceSource(), PRICES_DIR, today=lambda: datetime.now(NEW_YORK).date()
-        ),
+        prices=prices,
         quotes=YahooQuoteSource(),
         events=YahooEventSource(),
         broker=broker,
@@ -82,7 +93,20 @@ def build_agent(config: Config, journal: Journal, notifier: Notifier) -> Agent:
         strategies=[BreakoutStrategy()],
         watchlist=load_watchlist(),
         trading_enabled=config.trading_enabled,
+        long_term=IndexReviewSource(
+            members=index_members,
+            prices=prices,
+            facts=SecFactsSource(FACTS_DIR, max_age=timedelta(days=1)),
+            closes=MarketCloseSource(CLOSES_DIR),
+            params=FundamentalParams(),
+        ),
     )
+
+
+def index_members(day: date) -> list[str]:
+    """Empresas del S&P 500 en una fecha."""
+    moment = pd.Timestamp(day)
+    return load_index_history(UNIVERSE_DIR).between(moment, moment)
 
 
 def apply_settings(agent: Agent, settings: AgentSettings) -> None:
@@ -90,9 +114,17 @@ def apply_settings(agent: Agent, settings: AgentSettings) -> None:
     agent.configure(
         risk=RiskManager(PROFILES[settings.risk_profile], SimulatedBroker().commission_rate),
         strategies=[BreakoutStrategy(settings.breakout)],
-        paused=[] if settings.breakout_enabled else [BreakoutStrategy.name],
+        paused=[
+            name
+            for name, enabled in (
+                (BreakoutStrategy.name, settings.breakout_enabled),
+                (LONG_TERM, settings.long_term_enabled),
+            )
+            if not enabled
+        ],
         trading_enabled=settings.trading_enabled,
     )
+    agent.apply_allocation(settings.long_share_pct, settings.transition_days, datetime.now(UTC))
 
 
 def run_agent(config: Config, journal: Journal, *, once: bool) -> None:
