@@ -38,3 +38,25 @@ jobs:
 
       - name: Tests (pytest)
         run: uv run pytest
+
+  # Panel web: comprueba los tipos y que se puede compilar.
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # `ci` instala exactamente lo que dice package-lock.json.
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Tipos y compilación
+        run: npm run build

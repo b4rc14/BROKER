@@ -9,7 +9,7 @@ Son los mismos momentos que usa el backtest: señal al cierre y compra en la ape
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
@@ -17,15 +17,16 @@ import pandas as pd
 
 from broker.analysis.engine import analyze
 from broker.brokers.base import Broker
-from broker.capital.sizing import shares_to_buy
+from broker.capital.sizing import position_size
 from broker.data.errors import DataSourceError
 from broker.data.events import CompanyEvents, EventSource
 from broker.data.quotes import QuoteSource
 from broker.data.sources.base import PriceSource
 from broker.journal.evaluator import evaluate_decisions
-from broker.journal.store import Decision, Journal, Position
+from broker.journal.store import BuyOrder, Decision, Journal, Position
 from broker.notifier.base import Notifier
 from broker.portfolio.exits import exit_reason, split_factor
+from broker.portfolio.orders import MANUAL, order_rejection
 from broker.risk.manager import AccountSnapshot, Order, RiskManager
 from broker.scanner import scan_latest
 from broker.scheduler.market_calendar import (
@@ -46,8 +47,6 @@ MAX_QUOTE_AGE = timedelta(minutes=30)
 # El backtest compra en la apertura: pasada una hora, el precio ya no sería comparable.
 ENTRY_WINDOW = timedelta(hours=1)
 NEAR_CLOSE = timedelta(minutes=20)
-# Margen de efectivo para el deslizamiento, que no se conoce hasta ejecutar la orden.
-CASH_BUFFER_RATE = 0.002
 # Cambio de precio en un día tan grande que probablemente sea un split sin reflejar todavía.
 SUSPICIOUS_MOVE = 0.35
 
@@ -85,10 +84,26 @@ class Agent:
         self._strategies = {strategy.name: strategy for strategy in strategies}
         self._watchlist = list(watchlist)
         self._trading_enabled = trading_enabled
+        self._paused: frozenset[str] = frozenset()
         # Avisos y comprobaciones ya hechos hoy, para no repetirlos en cada ciclo.
         self._done_today: set[tuple[date, str]] = set()
         # Última cotización de cada activo, para valorar la cartera durante la sesión.
         self._last_quotes: dict[str, tuple[date, float]] = {}
+
+    def configure(
+        self,
+        *,
+        risk: RiskManager,
+        strategies: Sequence[Strategy],
+        paused: Collection[str],
+        trading_enabled: bool,
+    ) -> None:
+        """Cambia los ajustes en marcha. Una estrategia en pausa no busca compras nuevas, pero
+        sus posiciones abiertas se siguen vigilando."""
+        self._risk = risk
+        self._strategies = {strategy.name: strategy for strategy in strategies}
+        self._paused = frozenset(paused)
+        self._trading_enabled = trading_enabled
 
     # --- Durante la sesión ------------------------------------------------------------------
 
@@ -101,6 +116,10 @@ class Agent:
             self._watch_position(position, now, day)
         for decision in self._journal.decisions("pending"):
             self._try_buy(decision, now, day)
+        # Con la operativa desactivada, las órdenes puestas a mano esperan.
+        if self._trading_enabled:
+            for order in self._journal.active_orders():
+                self._try_order(order, now, day)
 
     def _watch_position(self, position: Position, now: datetime, day: date) -> None:
         """Vende la posición si se cumple alguna de sus reglas de salida."""
@@ -116,6 +135,7 @@ class Agent:
             )
             return
 
+        self._journal.set_last_price(position.id, price, now)
         if abs(price / position.reference_close - 1) > SUSPICIOUS_MOVE:
             # Se vuelve a buscar el split en cada ciclo. Si la caída era real, el cierre de hoy
             # pasará a ser la referencia y el stop saltará en la próxima sesión.
@@ -133,7 +153,10 @@ class Agent:
             stop=position.stop,
             target=position.target,
             sessions=sessions_held(position.opened_at.astimezone(NEW_YORK).date(), day),
-            max_sessions=self._strategies[position.strategy].max_holding_days,
+            # Lo comprado a mano no tiene plazo: solo se vende por el stop o el objetivo.
+            max_sessions=None
+            if position.strategy == MANUAL
+            else self._strategies[position.strategy].max_holding_days,
             near_close=now >= session_close(day) - NEAR_CLOSE,
         )
         if reason is None:
@@ -156,6 +179,10 @@ class Agent:
 
     def _try_buy(self, decision: Decision, now: datetime, day: date) -> None:
         """Ejecuta una compra pendiente, o la cancela explicando el motivo."""
+        # El ajuste ha podido cambiar desde que se tomó la decisión.
+        if not self._trading_enabled or decision.strategy in self._paused:
+            self._cancel(decision, "operativa desactivada o estrategia en pausa")
+            return
         expired = now > session_open(day) + ENTRY_WINDOW
         if decision.signal_date != previous_session(day) or expired:
             self._cancel(decision, "ha pasado el momento de compra")
@@ -197,6 +224,68 @@ class Agent:
         logger.info("Compra de %s cancelada: %s", decision.ticker, reason)
         self._notifier.send(f"⏭️ No compro {decision.ticker}: {reason}")
 
+    def _try_order(self, order: BuyOrder, now: datetime, day: date) -> None:
+        """Compra una orden puesta a mano si el precio ha bajado hasta el pedido.
+
+        Si los límites de riesgo no la dejan pasar ahora, sigue activa y se vuelve a intentar.
+        """
+        try:
+            price = self._fresh_price(order.ticker, now)
+            if price > order.limit_price:
+                return
+            daily = self._prices.get_daily_prices(order.ticker, order.reference_date, day)
+        except DataSourceError as exc:
+            logger.warning("Orden de %s aplazada: %s", order.ticker, exc)
+            return
+        session = previous_session(day)
+        if pd.Timestamp(session) not in daily.index:
+            logger.warning("Orden de %s aplazada: falta el cierre del %s", order.ticker, session)
+            return
+        close = float(daily["close"].loc[pd.Timestamp(session)])
+        if split_factor(daily, order.reference_date, order.reference_close) is not None:
+            self._cancel_order(order, "ha habido un split: los precios ya no son válidos", now)
+            return
+        if abs(price / close - 1) > SUSPICIOUS_MOVE:
+            # Puede ser un split que la fuente todavía no refleja.
+            self._warn_order(order, day, f"cotiza a {price:.2f} $ y cerró a {close:.2f} $")
+            return
+        if price <= order.stop:
+            self._cancel_order(order, f"el precio ({price:.2f} $) ya está por debajo del stop", now)
+            return
+
+        account = self._account(day)
+        request = Order("buy", order.ticker, order.quantity, price, order.stop, order.target)
+        reason = order_rejection(request, account, self._risk, self._broker.commission_rate)
+        if reason is not None:
+            self._warn_order(order, day, reason)
+            return
+        fill = self._broker.execute(request, self._risk.check(request, account), now)
+        try:
+            self._journal.fill_order(
+                order,
+                fill,
+                strategy=MANUAL,
+                signal_date=session,
+                close=close,
+                fx=self._eurusd(day),
+            )
+        except RuntimeError as exc:
+            self._warn_order(order, day, str(exc))
+            return
+        self._notifier.send(
+            f"🛒 Tu orden: he comprado {fill.quantity} {fill.ticker} a {fill.price:.2f} $ · "
+            f"stop {order.stop:.2f} · objetivo {order.target:.2f}"
+        )
+
+    def _cancel_order(self, order: BuyOrder, reason: str, now: datetime) -> None:
+        if self._journal.close_order(order.id, "cancelled", reason, now):
+            self._notifier.send(f"⏭️ Cancelo tu orden de {order.ticker}: {reason}")
+
+    def _warn_order(self, order: BuyOrder, day: date, reason: str) -> None:
+        self._notify_once(
+            day, f"order:{order.id}", f"⏳ Tu orden de {order.ticker} sigue esperando: {reason}"
+        )
+
     # --- Tras el cierre ---------------------------------------------------------------------
 
     def closing_cycle(self, day: date, now: datetime) -> None:
@@ -221,6 +310,8 @@ class Agent:
         logger.info("Cierre del %s: %d de %d activos", day, len(frames), len(self._watchlist))
 
         for strategy in self._strategies.values():
+            if strategy.name in self._paused:
+                continue
             for signal in scan_latest(frames, strategy).itertuples():
                 self._decide(
                     strategy=strategy,
@@ -378,17 +469,12 @@ class Agent:
 
     def _size(self, price: float, stop: float, account: AccountSnapshot) -> int:
         """Acciones a comprar según el perfil de riesgo."""
-        profile = self._risk.profile
-        # Solo se puede usar el efectivo que quede hasta la exposición máxima del perfil.
-        room = account.equity * profile.max_exposure_pct - account.invested
-        return shares_to_buy(
-            equity=account.equity,
-            cash=max(0.0, min(account.cash, room)),
+        return position_size(
+            account=account,
             price=price,
             stop=stop,
-            risk_per_trade=profile.risk_per_trade,
-            max_position_pct=profile.max_position_pct,
-            commission_rate=self._broker.commission_rate + CASH_BUFFER_RATE,
+            profile=self._risk.profile,
+            commission_rate=self._broker.commission_rate,
         )
 
     def _closed_prices(self, ticker: str, day: date) -> pd.DataFrame | None:

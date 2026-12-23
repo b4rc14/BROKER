@@ -36,6 +36,8 @@ class Config:
     risk_profile: str
     initial_capital: float
     trading_enabled: bool
+    panel_password: str
+    panel_domain: str
 
 
 def _require(name: str) -> str:
@@ -94,4 +96,6 @@ def load_config() -> Config:
         risk_profile=_choice("RISK_PROFILE", "moderate", tuple(PROFILES)),
         initial_capital=_positive_number("INITIAL_CAPITAL", "10000"),
         trading_enabled=_choice("TRADING_ENABLED", "true", ("true", "false")) == "true",
+        panel_password=os.getenv("PANEL_PASSWORD", ""),
+        panel_domain=os.getenv("PANEL_DOMAIN", "").strip(),
     )

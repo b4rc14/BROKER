@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from broker.brokers.base import Fill
 from broker.brokers.simulated import SimulatedBroker
 from broker.data.errors import DataSourceError
 from broker.data.events import CompanyEvents
@@ -310,3 +311,127 @@ def test_runner_stops_when_asked(world: World, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(runner, "tick", tick)
     runner.run_forever(stop_event)
     assert len(ticks) == 1
+
+
+def test_agent_sells_at_levels_set_by_hand(world: World) -> None:
+    world.close_day()
+    world.trade(OPENING, 100.0)
+    position = world.journal.open_positions()[0]
+    assert world.journal.set_levels(position, stop=99.0, target=position.target, at=OPENING)
+    world.trade(OPENING + timedelta(minutes=5), 98.9)  # por encima del stop original
+    assert list(world.journal.table("trades")["reason"]) == ["stop"]
+
+
+def test_settings_change_while_running(world: World) -> None:
+    """Al desactivar la operativa se cancela lo pendiente, pero se siguen vigilando las ventas."""
+
+    def configure(trading: bool, paused: list[str]) -> None:
+        world.agent.configure(
+            risk=RiskManager(PROFILES["moderate"], 0.001),
+            strategies=[OneDayStrategy()],
+            paused=paused,
+            trading_enabled=trading,
+        )
+
+    configure(True, ["fake"])
+    world.close_day()
+    assert world.journal.decisions() == []  # en pausa no busca señales
+
+    configure(True, [])
+    world.close_day()
+    world.trade(OPENING, 100.0)
+    configure(False, ["fake"])
+    world.trade(OPENING + timedelta(minutes=5), 94.0)
+    assert list(world.journal.table("trades")["reason"]) == ["stop"]
+
+    other = World()
+    other.close_day()
+    other.agent.configure(
+        risk=RiskManager(PROFILES["moderate"], 0.001),
+        strategies=[OneDayStrategy()],
+        paused=[],
+        trading_enabled=False,
+    )
+    other.trade(OPENING, 100.0)
+    assert other.statuses()[0][0] == "cancelled"
+
+
+def add_order(world: World, quantity: int = 5) -> None:
+    assert world.journal.add_order(
+        at=OPENING,
+        ticker="AAA",
+        quantity=quantity,
+        limit_price=95.0,
+        stop=90.0,
+        target=110.0,
+        reference_date=SIGNAL_DAY,
+        reference_close=100.0,
+    )
+
+
+def order_status(world: World) -> str:
+    return str(world.journal.rows("orders")[0]["status"])
+
+
+def test_manual_order_waits_for_its_price(world: World) -> None:
+    add_order(world)
+    world.trade(OPENING, 95.1)
+    assert world.journal.open_positions() == []
+    later = OPENING + timedelta(hours=3)  # no tiene ventana de compra
+    world.trade(later, 94.9)
+    (position,) = world.journal.open_positions()
+    assert (position.strategy, position.quantity, position.stop) == ("manual", 5, 90.0)
+    assert world.journal.cash == pytest.approx(
+        10_000 - 5 * position.entry_price - position.entry_commission
+    )
+    assert order_status(world) == "executed"
+    world.trade(later + timedelta(minutes=5), 94.0)
+    assert len(world.journal.open_positions()) == 1  # no se compra dos veces
+
+    # No tiene plazo máximo: semanas después sigue abierta hasta llegar al objetivo.
+    month_later = session_open(date(2026, 12, 30)) + timedelta(minutes=5)
+    world.trade(month_later, 100.0)
+    assert len(world.journal.open_positions()) == 1
+    world.trade(month_later + timedelta(minutes=5), 111.0)
+    assert list(world.journal.table("trades")["strategy"]) == ["manual"]
+
+
+def test_manual_order_respects_the_stop_button_and_the_limits(world: World) -> None:
+    add_order(world)
+    world.journal.stopped = True
+    world.trade(OPENING, 94.0)
+    world.trade(OPENING + timedelta(minutes=5), 94.0)
+    assert order_status(world) == "active"  # espera, no se pierde
+    assert sum("sigue esperando" in text for text in world.notifier.sent) == 1
+    world.journal.stopped = False
+    world.trade(OPENING + timedelta(minutes=10), 94.0)
+    assert order_status(world) == "executed"
+
+    other = World()
+    add_order(other, quantity=1000)
+    other.trade(OPENING, 94.0)
+    assert other.journal.open_positions() == []
+
+
+def test_manual_order_is_cancelled_when_prices_no_longer_make_sense() -> None:
+    crash, split = World(), World()
+    for world in (crash, split):
+        add_order(world)
+    crash.trade(OPENING, 89.0)
+    split.market.scale = 0.5
+    split.trade(OPENING, 50.0)
+    for world in (crash, split):
+        assert order_status(world) == "cancelled"
+        assert world.journal.open_positions() == []
+
+
+def test_manual_order_cancelled_while_buying(world: World) -> None:
+    add_order(world)
+    order = world.journal.active_orders()[0]
+    world.journal.close_order(order.id, "cancelled", "cancelada desde el panel", OPENING)
+    fill = Fill("buy", "AAA", 5, 95.0, 1.0, OPENING)
+    with pytest.raises(RuntimeError, match="ya no está activa"):
+        world.journal.fill_order(
+            order, fill, strategy="manual", signal_date=SIGNAL_DAY, close=100.0, fx=None
+        )
+    assert (world.journal.cash, world.journal.decisions()) == (10_000.0, [])

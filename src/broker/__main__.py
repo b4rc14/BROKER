@@ -11,7 +11,11 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+import uvicorn
+
 from broker import __version__
+from broker.api.app import PanelOptions, create_app
+from broker.api.auth import Auth
 from broker.brokers.simulated import SimulatedBroker
 from broker.config import Config, load_config
 from broker.data.cache import CachedPriceSource
@@ -19,6 +23,7 @@ from broker.data.events import YahooEventSource
 from broker.data.quotes import YahooQuoteSource
 from broker.data.sources.yahoo import YahooPriceSource
 from broker.data.watchlist import load_watchlist
+from broker.demo import INITIAL_CAPITAL, build_demo
 from broker.journal.report import decisions_report, equity_report, trades_report
 from broker.journal.store import Journal, database_path
 from broker.logging_setup import setup_logging, use_utf8_output
@@ -29,11 +34,14 @@ from broker.risk.profiles import PROFILES
 from broker.scheduler.agent import Agent
 from broker.scheduler.market_calendar import NEW_YORK
 from broker.scheduler.runner import Runner
+from broker.settings import AgentSettings, load_settings
 from broker.strategies.short_term.breakout import BreakoutStrategy
 
 logger = logging.getLogger(__name__)
 
 PRICES_DIR = Path("data/prices")
+DEMO_DATABASE = Path("data/demo.db")
+WEB_FOLDER = Path("web/dist")
 BACKUPS_DIR = Path("data/backups")
 
 COMMANDS = {
@@ -44,6 +52,8 @@ COMMANDS = {
     "stop": "botón de parada: no se hacen más compras",
     "resume": "quita la parada",
     "backup": "guarda una copia del diario en data/backups",
+    "panel": "abre el panel de control web",
+    "demo": "abre el panel con datos de demostración (no necesita .env)",
 }
 
 
@@ -75,15 +85,23 @@ def build_agent(config: Config, journal: Journal, notifier: Notifier) -> Agent:
     )
 
 
+def apply_settings(agent: Agent, settings: AgentSettings) -> None:
+    """Pasa al agente los ajustes elegidos en el panel."""
+    agent.configure(
+        risk=RiskManager(PROFILES[settings.risk_profile], SimulatedBroker().commission_rate),
+        strategies=[BreakoutStrategy(settings.breakout)],
+        paused=[] if settings.breakout_enabled else [BreakoutStrategy.name],
+        trading_enabled=settings.trading_enabled,
+    )
+
+
 def run_agent(config: Config, journal: Journal, *, once: bool) -> None:
     """Arranca el agente y lo mantiene funcionando hasta recibir una señal de fin."""
     changed = journal.record_config(
         {
             "version": __version__,
-            "risk_profile": PROFILES[config.risk_profile],
-            "trading_enabled": config.trading_enabled,
-            "breakout": BreakoutStrategy().params,
             "watchlist": ",".join(load_watchlist()),
+            **load_settings(journal, config).as_config(),
         },
         datetime.now(UTC),
     )
@@ -91,7 +109,13 @@ def run_agent(config: Config, journal: Journal, *, once: bool) -> None:
         logger.info("Cambios de configuración registrados: %s", ", ".join(changed))
 
     notifier = build_notifier(config)
-    runner = Runner(build_agent(config, journal, notifier), journal, notifier)
+    agent = build_agent(config, journal, notifier)
+    runner = Runner(
+        agent,
+        journal,
+        notifier,
+        refresh_settings=lambda: apply_settings(agent, load_settings(journal, config)),
+    )
     if once:
         runner.tick(datetime.now(UTC))
         return
@@ -105,6 +129,57 @@ def run_agent(config: Config, journal: Journal, *, once: bool) -> None:
     logger.info("Agente detenido.")
 
 
+def run_panel(config: Config, database: Path, port: int, *, demo: bool) -> None:
+    """Sirve el panel. Solo escucha en este equipo: para abrirlo fuera, ver deploy/README.md."""
+    if not (WEB_FOLDER / "index.html").exists():
+        raise SystemExit("Falta compilar el panel: cd web && npm ci && npm run build")
+    if demo:
+        auth = None
+    else:
+        try:
+            auth = Auth(config.panel_password)
+        except ValueError as exc:
+            raise SystemExit(f"{exc} Ponla en el archivo .env.") from None
+    app = create_app(
+        PanelOptions(
+            config=config,
+            database=database,
+            auth=auth,
+            web_folder=WEB_FOLDER,
+            prices=CachedPriceSource(YahooPriceSource(), PRICES_DIR),
+            watchlist=load_watchlist(),
+            demo=demo,
+        )
+    )
+    print(f"\nPanel en http://127.0.0.1:{port} (Ctrl+C para cerrarlo)\n")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+def run_demo(port: int, *, reset: bool) -> None:
+    """Prepara los datos de demostración, si hace falta, y abre el panel."""
+    setup_logging("WARNING")
+    if reset or not DEMO_DATABASE.exists():
+        print("Preparando la demostración con precios reales (alrededor de un minuto)…")
+        today = datetime.now(NEW_YORK).date()
+        source = CachedPriceSource(YahooPriceSource(), PRICES_DIR, today=lambda: today)
+        build_demo(DEMO_DATABASE, source, load_watchlist(), today)
+    config = Config(
+        broker_mode="demo",
+        log_level="WARNING",
+        database_url="",
+        etoro_api_key="",
+        etoro_user_key="",
+        telegram_bot_token="",
+        telegram_chat_id="",
+        risk_profile="moderate",
+        initial_capital=INITIAL_CAPITAL,
+        trading_enabled=True,
+        panel_password="",
+        panel_domain="",
+    )
+    run_panel(config, DEMO_DATABASE, port, demo=True)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Lee la orden, prepara la configuración, los logs y el diario, y la ejecuta."""
     use_utf8_output()
@@ -114,7 +189,13 @@ def main(argv: list[str] | None = None) -> None:
         epilog="órdenes:\n" + "\n".join(f"  {name:<8} {text}" for name, text in COMMANDS.items()),
     )
     parser.add_argument("command", nargs="?", default="run", choices=COMMANDS, metavar="orden")
-    command = parser.parse_args(argv).command
+    parser.add_argument("--port", type=int, default=8000, help="puerto del panel")
+    parser.add_argument("--reset", action="store_true", help="vuelve a crear la demostración")
+    arguments = parser.parse_args(argv)
+    command = arguments.command
+    if command == "demo":
+        run_demo(arguments.port, reset=arguments.reset)
+        return
 
     config = load_config()
     setup_logging(config.log_level)
@@ -131,6 +212,8 @@ def main(argv: list[str] | None = None) -> None:
             print("\n\n".join(report(journal) for report in reports))
         elif command == "backup":
             print(f"Copia guardada en {journal.backup(BACKUPS_DIR, datetime.now(UTC))}")
+        elif command == "panel":
+            run_panel(config, database_path(config.database_url), arguments.port, demo=False)
         else:
             journal.stopped = command == "stop"
             print("Parado: no se harán más compras." if journal.stopped else "Reanudado.")

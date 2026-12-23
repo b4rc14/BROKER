@@ -3,6 +3,7 @@
 import pandas as pd
 
 from broker.journal.store import Journal
+from broker.portfolio.orders import MANUAL
 
 # Importe con el que se simulan todas las decisiones para poder compararlas.
 NOMINAL_AMOUNT = 1_000.0
@@ -38,9 +39,12 @@ def decisions_report(journal: Journal) -> str:
     evaluations = journal.table("evaluations")
     if evaluations.empty:
         return "Todavía no hay decisiones evaluadas."
-    merged = evaluations.merge(
-        journal.table("decisions")[["id", "status"]], left_on="decision_id", right_on="id"
-    )
+    # Las compras puestas a mano no cuentan: aquí se mide si el agente decide bien.
+    decisions = journal.table("decisions")
+    decisions = decisions.loc[decisions["strategy"] != MANUAL, ["id", "status"]]
+    merged = evaluations.merge(decisions, left_on="decision_id", right_on="id")
+    if merged.empty:
+        return "Todavía no hay decisiones evaluadas."
     merged["excess"] = merged["return_pct"] - merged["benchmark_return_pct"]
     merged["nominal"] = merged["return_pct"] / 100 * NOMINAL_AMOUNT
     table = merged.groupby(["horizon_days", "status"]).agg(

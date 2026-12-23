@@ -46,3 +46,8 @@ desktop.ini
 
 # --- Python instalado por uv en el servidor (ver deploy/README.md) -----------
 .python/
+
+# --- Panel web: dependencias y archivos compilados ----------------------------
+node_modules/
+web/dist/
+data/*.tmp

@@ -1,5 +1,7 @@
 """Tests del diario, el evaluador y los informes."""
 
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from broker.brokers.base import Fill
 from broker.data.errors import DataSourceError
 from broker.journal.evaluator import evaluate_decisions
 from broker.journal.report import decisions_report, equity_report, trades_report
+from broker.journal.schema import MIGRATIONS
 from broker.journal.store import Decision, Journal, Position, database_path
 
 NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
@@ -162,3 +165,24 @@ def test_empty_reports_and_bad_input(journal: Journal) -> None:
     assert database_path("sqlite:///data/broker.db") == Path("data/broker.db")
     with pytest.raises(ValueError, match="sqlite"):
         database_path("postgres://x")
+
+
+def test_old_database_is_migrated_once_by_many_connections(tmp_path: Path) -> None:
+    """El agente y varias peticiones del panel abren a la vez una base de datos antigua."""
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(MIGRATIONS[0] + "PRAGMA user_version = 1;")
+    old.execute("INSERT INTO state VALUES ('cash', '123.0')")
+    old.commit()
+    old.close()
+
+    def open_and_read(_: int) -> float:
+        journal = Journal(path)
+        try:
+            assert journal.active_orders() == []
+            return journal.cash
+        finally:
+            journal.close()
+
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(open_and_read, range(16))) == [123.0] * 16
