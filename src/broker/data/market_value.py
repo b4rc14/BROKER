@@ -24,7 +24,7 @@ class MarketCloseSource:
         self._cache_dir = cache_dir
 
     def get(self, ticker: str, start: date, end: date) -> pd.DataFrame:
-        """Columnas `close` (en acciones de hoy) y `split` (2.0 el día de un split 2x1; si no, 1)."""
+        """Columnas `close` (en acciones de hoy) y `split` (2.0 en un split 2x1; si no, 1.0)."""
         path = self._cache_dir / f"{ticker}.csv"
         if path.exists():
             frame = pd.read_csv(path, index_col="date", parse_dates=["date"])
