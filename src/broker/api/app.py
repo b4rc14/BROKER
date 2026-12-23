@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from broker.api import queries
 from broker.api.auth import SESSION_DURATION, Auth, TooManyAttemptsError
 from broker.config import Config
+from broker.data.cache import CachedPriceSource
 from broker.journal.store import Journal
 from broker.risk.profiles import PROFILES
 from broker.settings import (
@@ -47,6 +48,8 @@ class PanelOptions:
     database: Path
     auth: Auth | None  # None solo en la demostración, que no tiene datos reales
     web_folder: Path
+    prices: CachedPriceSource  # el panel solo lee lo guardado: nunca descarga
+    watchlist: list[str]
     demo: bool = False
 
 
@@ -165,6 +168,16 @@ def create_app(options: PanelOptions) -> FastAPI:
     def decisions() -> list[dict[str, Any]]:
         with open_journal() as journal:
             return queries.decisions(journal)
+
+    @app.get("/api/stocks/{ticker}")
+    def stock(ticker: str) -> dict[str, Any]:
+        with open_journal() as journal:
+            tickers = queries.known_tickers(journal, options.watchlist)
+            # Se compara con la lista antes de abrir el archivo: el nombre viene de fuera.
+            if ticker not in tickers:
+                raise HTTPException(404, "El agente no sigue esta acción.")
+            saved = options.prices.saved_prices(ticker)
+            return {"tickers": tickers} | queries.stock(journal, ticker, saved, datetime.now(UTC))
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:

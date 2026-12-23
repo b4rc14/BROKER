@@ -49,7 +49,7 @@ class CachedPriceSource:
         if start > end:
             raise ValueError(f"La fecha de inicio {start} es posterior a la de fin {end}.")
 
-        cached = self._load(ticker)
+        cached = self.saved_prices(ticker)
         if cached is None:
             parts = [self._source.get_daily_prices(ticker, start, end)]
         else:
@@ -91,7 +91,8 @@ class CachedPriceSource:
     def _path(self, ticker: str) -> Path:
         return self._cache_dir / f"{ticker.upper()}.csv"
 
-    def _load(self, ticker: str) -> pd.DataFrame | None:
+    def saved_prices(self, ticker: str) -> pd.DataFrame | None:
+        """Devuelve lo que ya está guardado, sin descargar nada. None si no hay nada."""
         path = self._path(ticker)
         if not path.exists():
             return None

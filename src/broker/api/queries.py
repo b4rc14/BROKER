@@ -6,6 +6,8 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import pandas as pd
+
 from broker.journal.store import Journal
 from broker.scheduler.market_calendar import (
     NEW_YORK,
@@ -20,6 +22,7 @@ Row = dict[str, Any]
 # El agente da señales de vida cada 10 s, pero un ciclo de cierre puede tardar un par de minutos.
 ALIVE_MARGIN = timedelta(minutes=5)
 MAX_DECISIONS = 500
+MAX_PRICES = 252  # sesiones de un año
 
 
 def positions(journal: Journal, now: datetime) -> list[Row]:
@@ -136,7 +139,7 @@ def trades(journal: Journal) -> Row:
     }
 
 
-def decisions(journal: Journal) -> list[Row]:
+def decisions(journal: Journal, ticker: str | None = None) -> list[Row]:
     """Últimas decisiones, también las descartadas, con lo que pasó después."""
     evaluations: dict[int, list[Row]] = defaultdict(list)
     for row in journal.rows("evaluations"):
@@ -148,7 +151,7 @@ def decisions(journal: Journal) -> list[Row]:
             }
         )
     rows = sorted(
-        journal.rows("decisions"),
+        (row for row in journal.rows("decisions") if ticker in (None, row["ticker"])),
         key=lambda row: (str(row["signal_date"]), float(row["score"])),
         reverse=True,
     )[:MAX_DECISIONS]
@@ -158,6 +161,38 @@ def decisions(journal: Journal) -> list[Row]:
         row["details"] = reasoning.get("details", [])
         row["evaluations"] = sorted(evaluations[row["id"]], key=lambda item: item["horizon_days"])
     return rows
+
+
+def known_tickers(journal: Journal, watchlist: list[str]) -> list[str]:
+    """Acciones con ficha: las que sigue el agente y las que han pasado por el diario."""
+    return sorted({*watchlist, *(str(row["ticker"]) for row in journal.rows("decisions"))})
+
+
+def stock(journal: Journal, ticker: str, saved_prices: pd.DataFrame | None, now: datetime) -> Row:
+    """Ficha de una acción: sus precios y todo lo que el agente ha hecho con ella."""
+    position = next((row for row in positions(journal, now) if row["ticker"] == ticker), None)
+    prices: list[Row] = []
+    if saved_prices is not None:
+        # `dropna` descarta una fila a medias si el agente está escribiendo el archivo ahora.
+        for index, bar in saved_prices.dropna().tail(MAX_PRICES).iterrows():
+            prices.append(
+                {"day": str(index)[:10]}
+                | {field: float(bar[field]) for field in ("open", "high", "low", "close")}
+            )
+    if position is not None:
+        # El histórico solo tiene días cerrados: se añade el último precio que vio el agente.
+        moment = position["price_at"]
+        day = moment if position["price_is_close"] else _new_york_day(moment).isoformat()
+        if not prices or day > prices[-1]["day"]:
+            fields = ("open", "high", "low", "close")
+            prices.append({"day": day} | dict.fromkeys(fields, position["price"]))
+    return {
+        "ticker": ticker,
+        "prices": prices,
+        "position": position,
+        "trades": [row for row in trades(journal)["trades"] if row["ticker"] == ticker],
+        "decisions": decisions(journal, ticker),
+    }
 
 
 def config_changes(journal: Journal) -> list[Row]:

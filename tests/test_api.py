@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +13,7 @@ from broker.api.app import COOKIE, PanelOptions, create_app
 from broker.api.auth import MAX_FAILURES, SESSION_DURATION, Auth, TooManyAttemptsError
 from broker.brokers.base import Fill
 from broker.config import Config
+from broker.data.cache import CachedPriceSource
 from broker.journal.store import Journal
 from broker.settings import AgentSettings, SettingsError, load_settings, save_settings
 from broker.strategies.short_term.breakout import BreakoutParams
@@ -68,9 +70,29 @@ def database(tmp_path: Path) -> Path:
     return path
 
 
+class OfflineSource:
+    """Fuente que falla si alguien intenta descargar: el panel no debe hacerlo nunca."""
+
+    name = "offline"
+
+    def get_daily_prices(self, ticker: str, start: date, end: date) -> pd.DataFrame:
+        raise AssertionError("El panel no puede descargar precios.")
+
+
 @pytest.fixture
 def client(database: Path, tmp_path: Path) -> Iterator[TestClient]:
-    app = create_app(PanelOptions(CONFIG, database, Auth(PASSWORD), tmp_path / "web"))
+    folder = tmp_path / "prices"
+    (folder / "offline").mkdir(parents=True)
+    # La última fila está a medias, como si el agente estuviera escribiendo el archivo.
+    (folder / "offline" / "AAA.csv").write_text(
+        "date,open,high,low,close,volume\n"
+        "2026-11-27,98,101,97,99,1000\n2026-11-30,99,102,98,100,1000\n2026-12-01,99",
+        encoding="utf-8",
+    )
+    prices = CachedPriceSource(OfflineSource(), folder)
+    app = create_app(
+        PanelOptions(CONFIG, database, Auth(PASSWORD), tmp_path / "web", prices, ["AAA", "CCC"])
+    )
     with TestClient(app, base_url="http://localhost", headers=HEADERS) as client:
         yield client
 
@@ -89,6 +111,7 @@ def logged(client: TestClient) -> TestClient:
         ("GET", "equity"),
         ("GET", "trades"),
         ("GET", "decisions"),
+        ("GET", "stocks/AAA"),
         ("GET", "settings"),
         ("PUT", "settings"),
         ("POST", "stop"),
@@ -170,6 +193,25 @@ def test_trades_equity_and_decisions(logged: TestClient) -> None:
     assert curve[-1] == {"day": "2026-12-02", "account": 10_100.0, "benchmark": 11_000.0}
     decision = logged.get("/api/decisions").json()[0]
     assert decision["details"] == ["texto"]
+
+
+def test_stock_page(logged: TestClient) -> None:
+    stock = logged.get("/api/stocks/AAA").json()
+    assert stock["tickers"] == ["AAA", "BBB", "CCC"]
+    assert [bar["day"] for bar in stock["prices"]] == ["2026-11-27", "2026-11-30", "2026-12-01"]
+    # El último punto es el precio que ha visto el agente durante la sesión.
+    assert stock["prices"][-1]["close"] == 105.0
+    assert stock["position"]["quantity"] == 10
+    assert (len(stock["trades"]), len(stock["decisions"])) == (0, 1)
+
+    sold = logged.get("/api/stocks/BBB").json()
+    assert (sold["prices"], sold["position"], len(sold["trades"])) == ([], None, 1)
+    assert logged.get("/api/stocks/CCC").status_code == 200
+
+
+@pytest.mark.parametrize("ticker", ["ZZZ", "aaa", "..%5Coffline%5CAAA", "%2E%2E%2Fbroker"])
+def test_unknown_stocks_are_rejected(logged: TestClient, ticker: str) -> None:
+    assert logged.get(f"/api/stocks/{ticker}").status_code == 404
 
 
 def test_stop_button(logged: TestClient, database: Path) -> None:

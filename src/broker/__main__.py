@@ -140,7 +140,17 @@ def run_panel(config: Config, database: Path, port: int, *, demo: bool) -> None:
             auth = Auth(config.panel_password)
         except ValueError as exc:
             raise SystemExit(f"{exc} Ponla en el archivo .env.") from None
-    app = create_app(PanelOptions(config, database, auth, WEB_FOLDER, demo))
+    app = create_app(
+        PanelOptions(
+            config=config,
+            database=database,
+            auth=auth,
+            web_folder=WEB_FOLDER,
+            prices=CachedPriceSource(YahooPriceSource(), PRICES_DIR),
+            watchlist=load_watchlist(),
+            demo=demo,
+        )
+    )
     print(f"\nPanel en http://127.0.0.1:{port} (Ctrl+C para cerrarlo)\n")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
