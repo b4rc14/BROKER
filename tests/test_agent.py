@@ -1,5 +1,6 @@
 """Tests del agente completo, con mercado, noticias y avisos inventados."""
 
+import threading
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
@@ -294,3 +295,18 @@ def test_last_closed_session() -> None:
     assert last_closed_session(close + timedelta(minutes=10)) == SIGNAL_DAY
     assert last_closed_session(close + timedelta(minutes=30)) == BUY_DAY
     assert last_closed_session(datetime(2026, 12, 27, tzinfo=UTC)) == date(2026, 12, 24)
+
+
+def test_runner_stops_when_asked(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Al pedir la parada se termina el ciclo en curso y no empieza otro."""
+    runner = Runner(world.agent, world.journal, world.notifier)
+    stop_event = threading.Event()
+    ticks: list[datetime] = []
+
+    def tick(now: datetime) -> None:
+        ticks.append(now)
+        stop_event.set()
+
+    monkeypatch.setattr(runner, "tick", tick)
+    runner.run_forever(stop_event)
+    assert len(ticks) == 1
