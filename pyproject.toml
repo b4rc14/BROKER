@@ -9,6 +9,7 @@ requires-python = ">=3.12"
 # Dependencias de ejecución: solo lo imprescindible para arrancar.
 # El resto (pandas, Telegram, FastAPI…) se añadirá con `uv add` cuando haga falta.
 dependencies = [
+    "numpy>=2.5.5",
     "pandas>=3.1.2",
     "python-dotenv>=1.2.4", # Carga las variables del archivo .env
     "yfinance>=1.8.0",

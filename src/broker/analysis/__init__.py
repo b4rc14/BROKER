@@ -5,5 +5,7 @@ combinando noticias y eventos próximos, simulación de resultados (Monte Carlo
 y repetición histórica de la regla) y relación beneficio/riesgo y liquidez.
 Solo las oportunidades que superan un umbral pasan al gestor de capital.
 
-# TODO: diseñar el sistema de puntuación y la simulación de resultados.
+- `simulation.py`: Monte Carlo y repetición de la regla en el pasado.
+- `news.py`: evaluación de titulares y de la próxima presentación de resultados.
+- `engine.py`: une todo en una puntuación de 0 a 10 con su razonamiento.
 """
