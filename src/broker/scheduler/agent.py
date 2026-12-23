@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from broker.analysis.engine import analyze
+from broker.analysis.engine import Analysis, analyze
 from broker.brokers.base import Broker
 from broker.capital.allocation import (
     LONG_TERM,
@@ -56,6 +56,7 @@ from broker.scheduler.market_calendar import (
     sessions_held,
 )
 from broker.strategies.base import Strategy
+from broker.strategies.choice import AUTO, allows
 from broker.strategies.long_term.fundamental import (
     FundamentalParams,
     choose_portfolio,
@@ -354,6 +355,10 @@ class Agent:
         if not self._trading_enabled or decision.strategy in self._paused:
             self._cancel(decision, "operativa desactivada o estrategia en pausa")
             return
+        choice = self._journal.strategy_choices().get(decision.ticker, AUTO)
+        if not allows(choice, decision.strategy):
+            self._cancel(decision, "se ha elegido otra estrategia para esta acción")
+            return
         if self._is_giving_money(decision.strategy):
             self._cancel(decision, "cambio de reparto en curso")
             return
@@ -496,63 +501,73 @@ class Agent:
         logger.info("Cierre del %s: %d de %d activos", day, len(frames), len(self._watchlist))
 
         short_account = self._sleeve_account(day, "short")
+        choices = self._journal.strategy_choices()
+        # Señales de cada acción: (estrategia, stop, objetivo).
+        signals: dict[str, list[tuple[Strategy, float, float]]] = {}
         for strategy in self._strategies.values():
             if strategy.name in self._paused:
                 continue
             for signal in scan_latest(frames, strategy).itertuples():
-                self._decide(
-                    strategy=strategy,
-                    ticker=str(signal.ticker),
-                    prices=frames[str(signal.ticker)],
-                    stop=float(str(signal.stop)),
-                    target=float(str(signal.target)),
-                    account=short_account,
-                    day=day,
-                    now=now,
-                )
+                ticker = str(signal.ticker)
+                if allows(choices.get(ticker, AUTO), strategy.name):
+                    levels_found = (float(str(signal.stop)), float(str(signal.target)))
+                    signals.setdefault(ticker, []).append((strategy, *levels_found))
+        for ticker, options in signals.items():
+            self._decide(ticker, frames[ticker], options, short_account, day, now)
         self._review_long_term(day, now)
         evaluate_decisions(self._journal, self._prices, BENCHMARK, day)
         self._notifier.send(self.daily_summary(day, len(frames)))
 
     def _decide(
         self,
-        *,
-        strategy: Strategy,
         ticker: str,
         prices: pd.DataFrame,
-        stop: float,
-        target: float,
+        options: Sequence[tuple[Strategy, float, float]],
         account: AccountSnapshot,
         day: date,
         now: datetime,
     ) -> None:
-        """Analiza una señal y guarda la decisión, se vaya a comprar o no."""
+        """Analiza las señales de una acción y guarda las decisiones, se vaya a comprar o no.
+
+        Si hay señal de varias estrategias, se queda con la de mejor puntuación entre las que
+        superan el análisis y el riesgo.
+        """
         price = float(prices["close"].iloc[-1])
-        analysis = analyze(
-            ticker=ticker,
-            prices=prices,
-            stop=stop,
-            target=target,
-            strategy=strategy,
-            events=self._company_events(ticker, day),
-            today=day,
-        )
-        reason = analysis.rejection(self._risk.profile.min_score)
-        if reason is None:
-            reason = self._risk_rejection(strategy.name, ticker, price, stop, target, account)
-        self._record(
-            strategy=strategy.name,
-            ticker=ticker,
-            rejection=reason,
-            accepted="supera el análisis y el riesgo",
-            score=analysis.score,
-            reasoning={"components": analysis.components, "details": analysis.details},
-            price=price,
-            stop=stop,
-            target=target,
-            day=day,
-            now=now,
-        )
+        events = self._company_events(ticker, day)
+        results: list[tuple[Strategy, float, float, Analysis, str | None]] = []
+        for strategy, stop, target in options:
+            analysis = analyze(
+                ticker=ticker,
+                prices=prices,
+                stop=stop,
+                target=target,
+                strategy=strategy,
+                events=events,
+                today=day,
+            )
+            reason = analysis.rejection(self._risk.profile.min_score)
+            if reason is None:
+                reason = self._risk_rejection(strategy.name, ticker, price, stop, target, account)
+            results.append((strategy, stop, target, analysis, reason))
+        valid = [item for item in results if item[4] is None]
+        best = max(valid, key=lambda item: item[3].score) if valid else None
+        for item in results:
+            strategy, stop, target, analysis, reason = item
+            if best is not None and reason is None and item is not best:
+                reason = f"otra estrategia puntúa mejor ({best[3].score:.1f})"
+            self._record(
+                strategy=strategy.name,
+                ticker=ticker,
+                rejection=reason,
+                accepted="supera el análisis y el riesgo",
+                score=analysis.score,
+                reasoning={"components": analysis.components, "details": analysis.details},
+                price=price,
+                stop=stop,
+                target=target,
+                day=day,
+                now=now,
+            )
 
     def _record(
         self,
@@ -645,7 +660,16 @@ class Agent:
                 },
             )
             slots = replace(params, positions=params.positions - len(unknown))
-            for ticker in choose_portfolio(data.companies, held.keys() - unknown, slots):
+            # No se compra lo que tiene otra estrategia elegida ni lo que ya va a comprar corto.
+            choices = self._journal.strategy_choices()
+            taken = {item.ticker for item in self._journal.decisions("pending")}
+            allowed = {
+                ticker: company
+                for ticker, company in data.companies.items()
+                if ticker in held
+                or (ticker not in taken and allows(choices.get(ticker, AUTO), LONG_TERM))
+            }
+            for ticker in choose_portfolio(allowed, held.keys() - unknown, slots):
                 if ticker in held:
                     continue
                 company = data.companies[ticker]

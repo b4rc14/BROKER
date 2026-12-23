@@ -435,3 +435,47 @@ def test_manual_order_cancelled_while_buying(world: World) -> None:
             order, fill, strategy="manual", signal_date=SIGNAL_DAY, close=100.0, fx=None
         )
     assert (world.journal.cash, world.journal.decisions()) == (10_000.0, [])
+
+
+class WideStrategy(OneDayStrategy):
+    """La misma señal, pero con el objetivo más lejos: puntúa distinto."""
+
+    name = "wide"
+
+    def signals(self, prices: pd.DataFrame) -> pd.DataFrame:
+        result = super().signals(prices)
+        result["target"] = result["target"] + 10
+        return result
+
+
+def test_agent_picks_the_best_strategy_and_the_user_can_choose(world: World) -> None:
+    world.agent._strategies["wide"] = WideStrategy()
+    world.close_day()
+    decisions = {item.strategy: item for item in world.journal.decisions()}
+    best = max(decisions.values(), key=lambda item: item.score)
+    assert best.status == "pending"
+    (other,) = (item for item in decisions.values() if item is not best)
+    assert other.status == "discarded"
+    assert "otra estrategia puntúa mejor" in other.reason
+
+    # El usuario puede cambiar de idea antes de la compra.
+    world.journal.set_strategy_choice("AAA", other.strategy, OPENING)
+    world.trade(OPENING, 100.0)
+    assert world.journal.open_positions() == []
+
+    for choice, expected in ((other.strategy, [other.strategy]), ("none", [])):
+        fresh = World()
+        fresh.agent._strategies["wide"] = WideStrategy()
+        fresh.journal.set_strategy_choice("AAA", choice, OPENING)
+        fresh.close_day()
+        assert [item.strategy for item in fresh.journal.decisions()] == expected
+
+
+def test_changing_the_choice_does_not_touch_open_positions(world: World) -> None:
+    world.close_day()
+    world.trade(OPENING, 100.0)
+    world.journal.set_strategy_choice("AAA", "none", OPENING)
+    world.trade(OPENING + timedelta(minutes=5), 100.0)
+    assert len(world.journal.open_positions()) == 1
+    world.trade(OPENING + timedelta(minutes=10), 94.0)
+    assert list(world.journal.table("trades")["reason"]) == ["stop"]

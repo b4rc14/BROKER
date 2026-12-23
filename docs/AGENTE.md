@@ -32,6 +32,18 @@ El capital tiene dos partes y cada una compra solo con su dinero. Por defecto, *
 - **Límites**: 20 posiciones del 5 % de su parte y 5 empresas por sector como máximo. El límite por sector solo frena compras y no cuenta lo que haya en corto plazo. Los sectores salen de [datasets/s-and-p-500-companies](https://github.com/datasets/s-and-p-500-companies), basado en Wikipedia (CC BY-SA 4.0). La exposición y las pérdidas que frenan las compras son las del perfil elegido.
 - Una acción no puede estar en las dos partes a la vez. Las órdenes a mano usan el dinero de corto plazo.
 
+## Qué estrategia compra cada acción
+
+En la pantalla Estrategias o en la ficha de la acción se elige una de estas opciones:
+
+- **Decide el agente** (por defecto): mira todas. Si ruptura y momentum dan señal el mismo día, usa la de mejor puntuación. Largo plazo compra con su propio dinero y solo lo que no vaya a comprar corto plazo.
+- **Una estrategia concreta**: solo se compra cuando se cumplan sus reglas.
+- **No comprar**: el agente la ignora. Las órdenes a mano siguen funcionando.
+
+La elección afecta a las compras nuevas; lo que ya está en cartera sigue con la estrategia que lo compró. Ojo: la puntuación con la que decide el agente **no ha demostrado predecir nada** (ver más abajo), así que es un criterio de desempate, no una ventaja.
+
+Los textos de la pantalla están en `strategies/catalog.py` y usan los parámetros reales. Los resultados de los backtests están copiados a mano: si se repiten, hay que actualizarlos.
+
 ## Camino de una compra
 
 ```
@@ -68,7 +80,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run broker backup` | Copia del diario |
 | `uv run python -m broker.scanner` | Señales de hoy, sin guardar nada |
 | `uv run python backtest/run_breakout.py` | Backtest de la estrategia |
-| `uv run python backtest/run_historical.py` | Backtest sin sesgo, con las empresas que había en el S&P 500 en cada momento |
+| `uv run python backtest/run_historical.py` | Backtest sin sesgo (añade `momentum` para probar esa estrategia), con las empresas que había en el S&P 500 en cada momento |
 | `uv run python backtest/run_momentum.py` | Backtest de la rotación por momentum (experimento) |
 | `uv run python backtest/run_long_term.py` | Backtest de la estrategia de largo plazo |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
@@ -148,6 +160,18 @@ Cada mes, las 20 empresas del S&P 500 que más han subido en 12 meses (sin conta
 - **Depende de la época**: 6,7 % anual en la primera mitad y 16,1 % en la segunda.
 - **El último año no es una prueba**: va del 9 % al 30 % según el día del mes en que se revisa.
 - La variante de 6 meses dio un 15,3 % anual, pero también con peor Sharpe (0,67) que el índice. Elegirla ahora, después de ver los resultados, sería ajustar al pasado.
+
+### Momentum por acción (lo que usa el agente)
+
+El agente no puede copiar el experimento anterior, que cambia toda la cartera cada mes. Usa una versión que mira cada acción por separado: compra el primer día del mes si ha subido un 20 % o más en 12 meses y está sobre su media de 200 sesiones; stop a 3 ATR, objetivo a 6 y 42 sesiones como máximo. Las reglas se subieron al repositorio antes de probarlas.
+
+| 2015 – 2026 | Rentabilidad anual | Peor caída | Último año |
+|---|---|---|---|
+| S&P 500 (SPY) | 13,0 % | −33,7 % | 7,6 % |
+| **Momentum por acción (media de 10 pruebas)** | **2,8 %** | −25,9 % | −0,8 % |
+| Peor / mejor de las 10 pruebas | 0,8 % / 5,4 % | −38,6 % / −17,5 % | −13,3 % / 10,4 % |
+
+**No tiene ventaja.** Rinde casi lo mismo que la de ruptura.
 
 ### Estrategia de largo plazo (v2)
 

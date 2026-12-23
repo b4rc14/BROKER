@@ -96,7 +96,10 @@ class CachedPriceSource:
         path = self._path(ticker)
         if not path.exists():
             return None
-        frame = pd.read_csv(path, index_col="date", parse_dates=["date"])
+        try:
+            frame = pd.read_csv(path, index_col="date", parse_dates=["date"])
+        except pd.errors.EmptyDataError:
+            return None  # otro proceso lo está escribiendo en este momento
         return frame[list(PRICE_COLUMNS)]
 
     def _save(self, ticker: str, frame: pd.DataFrame) -> None:

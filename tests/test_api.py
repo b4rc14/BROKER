@@ -119,6 +119,8 @@ def logged(client: TestClient) -> TestClient:
         ("GET", "decisions"),
         ("GET", "stocks/AAA"),
         ("GET", "settings"),
+        ("GET", "strategies"),
+        ("PUT", "stocks/AAA/strategy"),
         ("GET", "allocation"),
         ("GET", "allocation/preview?long_share_pct=50"),
         ("PUT", "settings"),
@@ -415,3 +417,29 @@ def test_allocation_and_preview(logged: TestClient, database: Path) -> None:
 def test_impossible_allocation(logged: TestClient, change: dict[str, int]) -> None:
     settings = logged.get("/api/settings").json()["settings"]
     assert logged.put("/api/settings", json=settings | change).status_code == 422
+
+
+def test_choose_the_strategy_of_a_stock(logged: TestClient) -> None:
+    assert logged.get("/api/stocks/AAA").json()["strategy_choice"] == "auto"
+    url = "/api/stocks/AAA/strategy"
+    assert logged.put(url, json={"strategy": "momentum"}).status_code == 200
+    assert logged.get("/api/stocks/AAA").json()["strategy_choice"] == "momentum"
+    change = logged.get("/api/settings").json()["changes"][0]
+    assert (change["name"], change["old_value"], change["new_value"]) == (
+        *("strategy:AAA", "auto", "momentum"),
+    )
+    assert logged.put(url, json={"strategy": "inventada"}).status_code == 422
+    unknown = logged.put("/api/stocks/ZZZ/strategy", json={"strategy": "auto"})
+    assert unknown.status_code == 404
+
+
+def test_strategies_page_uses_the_real_parameters(logged: TestClient) -> None:
+    settings = logged.get("/api/settings").json()["settings"]
+    settings["breakout"]["breakout_window"] = 33
+    settings["momentum_enabled"] = False
+    assert logged.put("/api/settings", json=settings).status_code == 200
+    data = logged.get("/api/strategies").json()
+    breakout, momentum, long_term = data["strategies"]
+    assert "33 días" in breakout["buys"][0]
+    assert (momentum["enabled"], long_term["sleeve"]) == (False, "long")
+    assert data["stocks"][0] == {"id": "AAA", "choice": "auto", "position": "breakout"}

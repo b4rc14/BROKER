@@ -214,7 +214,7 @@ tbody tr:hover { background: color-mix(in srgb, var(--page) 60%, transparent); }
 .ticker:hover { color: var(--account); text-decoration-color: currentColor; }
 .stock-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 .stock-nav label { display: flex; align-items: center; gap: 10px; color: var(--muted); }
-.stock-nav select { font: inherit; color: var(--ink); padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+select { font: inherit; color: var(--ink); padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .hero h1 { font-size: 1.27rem; font-weight: 650; }
 
 .page .levels { display: flex; flex-wrap: wrap; align-items: start; gap: 14px 32px; padding: 16px 20px 18px; border-top: 1px solid var(--line); }
@@ -301,3 +301,16 @@ tbody tr:hover { background: color-mix(in srgb, var(--page) 60%, transparent); }
 
 /* Texto suelto al pie de un panel, alineado con su título */
 .allocation-note { margin: 0; padding: 4px 20px 18px; }
+
+/* Pantalla de estrategias */
+.strategy { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px 40px; padding: 4px 20px 16px; }
+.strategy-intro { display: grid; gap: 10px; align-content: start; }
+.strategy h3 { margin: 0 0 6px; font-size: 1rem; }
+.strategy ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.strategy-result { margin: 0; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+.sketch { margin: 0; max-width: 400px; }
+.sketch svg { display: block; width: 100%; }
+.sketch text { fill: var(--muted); font-size: 12px; }
+.sketch-price { fill: none; stroke: var(--account); stroke-width: 2; stroke-linejoin: round; }
+.sketch-guide { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.sketch-dot { fill: var(--account); stroke: var(--surface); stroke-width: 2; }

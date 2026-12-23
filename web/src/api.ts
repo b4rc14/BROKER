@@ -166,10 +166,33 @@ export interface Stock {
   order: BuyOrder | null;
   /** Valores iniciales del formulario de compra; null si ahora no se puede pedir una. */
   suggested_order: OrderValues | null;
+  /** «auto», una estrategia o «none». */
+  strategy_choice: string;
   /** Stop más bajo que permite el perfil de riesgo. */
   lowest_stop: number | null;
   trades: Trade[];
   decisions: Decision[];
+}
+
+export interface StrategyInfo {
+  name: string;
+  sleeve: string;
+  enabled: boolean;
+  summary: string;
+  idea: string;
+  buys: string[];
+  sells: string[];
+  review: string;
+  weakness: string;
+  backtest: { annual_pct: number; worst_drop_pct: number };
+}
+
+export interface Strategies {
+  strategies: StrategyInfo[];
+  /** Resultado del S&P 500 en el mismo periodo. */
+  index: { annual_pct: number; worst_drop_pct: number };
+  long_capital: boolean;
+  stocks: { id: string; choice: string; position: string | null }[];
 }
 
 export interface RiskProfile {
@@ -190,6 +213,7 @@ export interface Settings {
   trading_enabled: boolean;
   breakout_enabled: boolean;
   breakout: Record<string, number>;
+  momentum_enabled: boolean;
   long_term_enabled: boolean;
   long_share_pct: number;
   transition_days: number;

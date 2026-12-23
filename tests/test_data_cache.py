@@ -115,3 +115,10 @@ def test_split_refreshes_whole_history(tmp_path: Path) -> None:
     frame = cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 12, 4))
     assert (frame["close"] == 5.25).all()
     assert fake.calls[-1] == (date(2026, 11, 2), date(2026, 12, 4))
+
+
+def test_file_being_written_counts_as_missing(tmp_path: Path) -> None:
+    cached, _ = _cached(tmp_path)
+    (tmp_path / "fake").mkdir()
+    (tmp_path / "fake" / "AAPL.csv").touch()
+    assert cached.saved_prices("AAPL") is None
