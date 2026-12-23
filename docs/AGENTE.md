@@ -50,6 +50,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run python -m broker.scanner` | Señales de hoy, sin guardar nada |
 | `uv run python backtest/run_breakout.py` | Backtest de la estrategia |
 | `uv run python backtest/run_historical.py` | Backtest sin sesgo, con las empresas que había en el S&P 500 en cada momento |
+| `uv run python backtest/run_momentum.py` | Backtest de la rotación por momentum (experimento) |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
 
 La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
@@ -88,6 +89,25 @@ La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo s
 - **Queda algo de sesgo**: Yahoo no tiene precios de 119 de las 746 empresas. Se cubre el 77 % del índice en 2015 y más del 90 % desde 2021.
 
 También se probó, ajustando solo con datos hasta diciembre de 2025, a quitar el objetivo, mantener 40 sesiones y priorizar las acciones más fuertes. Mejoraba mucho el pasado (17–19 % anual con las 50 de hoy), pero en el último año, reservado como examen, perdió un 3,7 %. Se descartó.
+
+### Experimento: rotación por momentum
+
+Cada mes, las 20 empresas del S&P 500 que más han subido en 12 meses (sin contar el último), a partes iguales. Las reglas se subieron al repositorio **antes** de ejecutar la prueba. El agente no usa esta estrategia.
+
+| 2015 – 2026 | Rentabilidad anual | Peor caída | Sharpe | Último año |
+|---|---|---|---|---|
+| S&P 500 (SPY) | **13,0 %** | **−33,7 %** | **0,78** | 7,6 % |
+| Todas las empresas a partes iguales | 11,7 % | −40,1 % | 0,70 | 13,0 % |
+| 20 empresas al azar (media de 20 pruebas) | 7,2 % | −41,9 % | 0,46 | 7,5 % |
+| **Momentum (media de 7 días de revisión)** | 11,3 % | −45,7 % | 0,51 | 19,7 % |
+
+- **Hay algo de señal**: gana unos 4 puntos al año a elegir al azar con los mismos costes.
+- **No basta para batir al índice**: gana menos y con más riesgo (el Sharpe mide la rentabilidad por unidad de riesgo).
+- **Depende de la época**: 6,7 % anual en la primera mitad y 16,1 % en la segunda.
+- **El último año no es una prueba**: va del 9 % al 30 % según el día del mes en que se revisa.
+- La variante de 6 meses dio un 15,3 % anual, pero también con peor Sharpe (0,67) que el índice. Elegirla ahora, después de ver los resultados, sería ajustar al pasado.
+
+Todos los resultados son antes de impuestos, que penalizan más a las estrategias que venden a menudo.
 
 ## Limitaciones conocidas
 
