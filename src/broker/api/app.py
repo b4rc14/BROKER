@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pandas as pd
-from fastapi import Body, FastAPI, HTTPException, Request, Response
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
@@ -179,6 +179,18 @@ def create_app(options: PanelOptions) -> FastAPI:
         with open_journal() as journal:
             return queries.overview(journal, datetime.now(UTC))
 
+    @app.get("/api/allocation")
+    def allocation() -> dict[str, Any]:
+        with open_journal() as journal:
+            return queries.allocation(journal, datetime.now(UTC))
+
+    @app.get("/api/allocation/preview")
+    def allocation_preview(
+        long_share_pct: Annotated[int, Query(ge=0, le=100)],
+    ) -> dict[str, Any]:
+        with open_journal() as journal:
+            return queries.allocation_preview(journal, datetime.now(UTC), long_share_pct)
+
     @app.get("/api/positions")
     def positions() -> list[dict[str, Any]]:
         with open_journal() as journal:
@@ -241,6 +253,8 @@ def create_app(options: PanelOptions) -> FastAPI:
                 raise HTTPException(422, "Todavía no hay precios guardados de esta acción.")
             if len(journal.active_orders()) >= MAX_ACTIVE_ORDERS:
                 raise HTTPException(422, f"Hay un máximo de {MAX_ACTIVE_ORDERS} órdenes activas.")
+            if any(item.ticker == body.ticker for item in journal.open_positions()):
+                raise HTTPException(422, "No se puede: ya hay una posición abierta de esta acción.")
             profile = PROFILES[load_settings(journal, options.config).risk_profile]
             reason = order_rejection(
                 Order("buy", body.ticker, body.quantity, body.limit_price, body.stop, body.target),

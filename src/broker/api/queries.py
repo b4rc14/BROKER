@@ -8,11 +8,20 @@ from typing import Any
 
 import pandas as pd
 
+from broker.capital.allocation import (
+    SLEEVES,
+    Sleeve,
+    SleeveValue,
+    available_transfer,
+    plan_transition,
+    sleeve_of,
+)
 from broker.capital.sizing import position_size
+from broker.capital.sleeves import sleeve_account
 from broker.journal.store import Journal
 from broker.portfolio.exits import lowest_stop
 from broker.risk.manager import AccountSnapshot
-from broker.risk.profiles import RiskProfile
+from broker.risk.profiles import RiskProfile, long_term_profile
 from broker.scheduler.market_calendar import (
     NEW_YORK,
     is_session,
@@ -111,6 +120,62 @@ def overview(journal: Journal, now: datetime) -> Row:
     }
 
 
+def allocation(journal: Journal, now: datetime) -> Row:
+    """Capital de cada parte y, si hay un cambio de reparto en curso, lo que falta por mover."""
+    values = _sleeve_values(journal, now)
+    total = sum(value.total for value in values.values())
+    transition = journal.transition
+    return {
+        "long_share_pct": journal.long_share_pct,
+        "sleeves": [
+            {
+                "name": sleeve,
+                "total": values[sleeve].total,
+                "cash": values[sleeve].cash,
+                "invested": values[sleeve].invested,
+                "share_pct": values[sleeve].total / total * 100 if total > 0 else 0.0,
+            }
+            for sleeve in SLEEVES
+        ],
+        "transition": None
+        if transition is None
+        else {
+            "source": transition.source,
+            "remaining": transition.remaining,
+            "deadline": transition.deadline.isoformat(),
+        },
+    }
+
+
+def allocation_preview(journal: Journal, now: datetime, long_share_pct: int) -> Row:
+    """Cuánto dinero movería un reparto nuevo: el que ya está libre y el que habría que liberar."""
+    values = _sleeve_values(journal, now)
+    # Sin cambio de porcentaje el agente no hace nada, aunque las partes se hayan desviado.
+    plan = (
+        None
+        if long_share_pct == journal.long_share_pct
+        else plan_transition(values, long_share_pct / 100, _today(now))
+    )
+    if plan is None:
+        return {"source": None, "amount": 0.0, "free_now": 0.0, "to_release": 0.0}
+    free = available_transfer(plan, values[plan.source].cash)
+    return {
+        "source": plan.source,
+        "amount": plan.remaining,
+        "free_now": free,
+        "to_release": plan.remaining - free,
+    }
+
+
+def _sleeve_values(journal: Journal, now: datetime) -> dict[Sleeve, SleeveValue]:
+    invested: dict[Sleeve, float] = dict.fromkeys(SLEEVES, 0.0)
+    for row in positions(journal, now):
+        invested[sleeve_of(row["strategy"])] += row["value"]
+    return {
+        sleeve: SleeveValue(journal.sleeve_cash(sleeve), invested[sleeve]) for sleeve in SLEEVES
+    }
+
+
 def equity_curve(journal: Journal) -> list[Row]:
     """Valor de la cuenta en cada cierre y lo que valdría el mismo dinero en el S&P 500."""
     rows = sorted(journal.rows("equity"), key=lambda row: str(row["day"]))
@@ -174,6 +239,8 @@ def known_tickers(journal: Journal, watchlist: list[str]) -> list[str]:
 
 def lowest_stop_for(position: Row, profile: RiskProfile) -> float:
     """Stop más bajo permitido para una posición de `positions`."""
+    if sleeve_of(position["strategy"]) == "long":
+        profile = long_term_profile(profile)
     return lowest_stop(
         entry_price=position["entry_price"],
         quantity=position["quantity"],
@@ -184,17 +251,19 @@ def lowest_stop_for(position: Row, profile: RiskProfile) -> float:
 
 
 def account_snapshot(journal: Journal, now: datetime) -> AccountSnapshot:
-    """Foto de la cuenta para comprobar una orden que se ejecutará más adelante.
+    """Foto de la parte de corto plazo, para comprobar una orden que se ejecutará más adelante.
 
     No cuentan los límites de hoy (compras hechas, pérdidas, botón de parada): cuando llegue el
     momento de comprar pueden ser distintos, y el agente los comprueba entonces.
     """
     rows = positions(journal, now)
-    return AccountSnapshot(
+    account = AccountSnapshot(
         cash=journal.cash,
         position_values={row["ticker"]: row["value"] for row in rows},
         position_quantities={row["ticker"]: row["quantity"] for row in rows},
     )
+    strategies = {row["ticker"]: row["strategy"] for row in rows}
+    return sleeve_account(account, strategies, "short", cash=journal.sleeve_cash("short"))
 
 
 def orders(journal: Journal) -> list[Row]:

@@ -115,6 +115,8 @@ def logged(client: TestClient) -> TestClient:
         ("GET", "decisions"),
         ("GET", "stocks/AAA"),
         ("GET", "settings"),
+        ("GET", "allocation"),
+        ("GET", "allocation/preview?long_share_pct=50"),
         ("PUT", "settings"),
         ("PUT", "positions/1/levels"),
         ("GET", "orders"),
@@ -352,3 +354,24 @@ def test_settings_default_to_env_and_reject_nan(tmp_path: Path) -> None:
     journal.close()
     with pytest.raises(SettingsError):
         AgentSettings(breakout=BreakoutParams(stop_atr=float("nan")))
+
+
+def test_allocation_and_preview(logged: TestClient, database: Path) -> None:
+    before = logged.get("/api/allocation").json()
+    short, long = before["sleeves"]
+    assert (short["share_pct"], long["total"], before["transition"]) == (100, 0, None)
+    preview = logged.get("/api/allocation/preview?long_share_pct=95").json()
+    assert preview["source"] == "short"
+    assert preview["amount"] == pytest.approx(short["total"] * 0.95)
+    assert preview["free_now"] == pytest.approx(short["cash"])
+    assert preview["to_release"] == pytest.approx(preview["amount"] - short["cash"])
+    assert logged.get("/api/allocation/preview?long_share_pct=0").json()["amount"] == 0
+    assert logged.get("/api/allocation/preview?long_share_pct=101").status_code == 422
+    # Consultar no cambia nada.
+    assert logged.get("/api/allocation").json() == before
+
+
+@pytest.mark.parametrize("change", [{"long_share_pct": 101}, {"transition_days": 0}])
+def test_impossible_allocation(logged: TestClient, change: dict[str, int]) -> None:
+    settings = logged.get("/api/settings").json()["settings"]
+    assert logged.put("/api/settings", json=settings | change).status_code == 422
