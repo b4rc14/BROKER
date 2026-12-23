@@ -29,7 +29,7 @@ El capital tiene dos partes y cada una compra solo con su dinero. Por defecto, *
 
 - **Stop al 35 %**: es una red de seguridad que **no está en el backtest**.
 - **Objetivo**: el precio al que el PER llegaría a 60. Sube si mejoran los resultados, salvo que lo hayas puesto tú.
-- **Límites**: 20 posiciones del 5 % de su parte como máximo. La exposición y las pérdidas que frenan las compras son las del perfil elegido.
+- **Límites**: 20 posiciones del 5 % de su parte y 5 empresas por sector como máximo. El límite por sector solo frena compras y no cuenta lo que haya en corto plazo. Los sectores salen de [datasets/s-and-p-500-companies](https://github.com/datasets/s-and-p-500-companies), basado en Wikipedia (CC BY-SA 4.0). La exposición y las pérdidas que frenan las compras son las del perfil elegido.
 - Una acción no puede estar en las dos partes a la vez. Las órdenes a mano usan el dinero de corto plazo.
 
 ## Camino de una compra
@@ -167,6 +167,17 @@ Solo se usan resultados **ya presentados** en cada fecha. Las reglas se subieron
 - Las cinco variantes probadas van del 8,8 % al 13,3 % anual. Solo la de 10 posiciones iguala al índice, y con peor Sharpe (0,70). Elegirla ahora sería ajustar al pasado.
 - **Faltan datos**: se cubre el 66 % del índice en 2015 y más del 90 % desde 2023. Faltan sobre todo empresas que ya no cotizan. Las comparaciones con las mismas empresas (partes iguales y al azar) son más justas que la del índice.
 - El azar da aquí más que en la prueba de momentum porque mantiene las empresas elegidas en vez de cambiarlas todas cada mes, y porque parte de otro grupo de empresas.
+
+**Límite por sector.** Al ver que hoy compraría 6 petroleras de 20 empresas, se añadió un máximo de 5 por sector. La regla se subió al repositorio antes de probarla. La tabla de arriba es la de la primera prueba, sin límite.
+
+| 2015 – 2026, media de 7 días de revisión | Rentabilidad anual | Peor caída | Sharpe |
+|---|---|---|---|
+| Sin límite | 11,9 % | −40,3 % | 0,67 |
+| **Máximo 5 por sector** (lo que usa el agente) | 11,5 % | −40,3 % | 0,65 |
+
+- **No ha reducido la peor caída**, y la diferencia de rentabilidad es tan pequeña que puede ser azar. Se mantiene por prudencia: evita depender de un solo sector, no mejora el resultado.
+- El sector solo se conoce para las empresas que siguen hoy en el índice. En los primeros años de la prueba, el límite no afecta a una de cada tres.
+- Con el límite, la variante de 10 posiciones da un 14,9 % anual, más que el índice, pero con un solo día de revisión y peor Sharpe (0,76). No se adopta por lo mismo que antes.
 
 Todos los resultados son antes de impuestos, que penalizan más a las estrategias que venden a menudo.
 

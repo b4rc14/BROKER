@@ -19,6 +19,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Backtest con la composición histórica del S&P 500, sin sesgo de supervivencia.
 - Backtest experimental de rotación por momentum.
 - Estrategia de largo plazo con resultados de la SEC, su backtest y revisión mensual en el agente.
+- Máximo de 5 empresas por sector en largo plazo.
 - Reparto del capital entre corto y largo plazo desde el panel, con transición gradual.
 - Panel de control web con login: resumen, cartera, operaciones, decisiones y ajustes.
 - Ficha de cada acción con gráfico de precios, operaciones y decisiones.
