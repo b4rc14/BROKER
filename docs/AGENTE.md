@@ -1,0 +1,80 @@
+# Cómo funciona el agente (v1)
+
+Guía para entender el código. El README explica **qué** hace el proyecto; aquí se explica **cómo** está hecho y por qué.
+
+## El ciclo de un día
+
+El agente repite dos ciclos (`scheduler/agent.py`). El bucle de `scheduler/runner.py` decide cuándo toca cada uno.
+
+| Cuándo | Qué hace |
+|---|---|
+| **30 min después del cierre** (`closing_cycle`) | Descarga los cierres → busca señales → puntúa cada una → comprobación previa de riesgo → guarda la decisión → evalúa decisiones antiguas → envía el resumen |
+| **Cada 5 min con la bolsa abierta** (`session_cycle`) | Vigila stop, objetivo y plazo de cada posición → en la primera hora, hace las compras pendientes |
+| **Cada 10 s** | Lee los comandos de Telegram |
+
+Son los mismos momentos que usa el backtest: señal al cierre y compra en la apertura siguiente. Si el agente comprara en otro momento, el backtest no diría nada sobre él.
+
+## Camino de una compra
+
+```
+strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  journal/
+  señal        puntuación     cantidad   PASS/BLOCK   ejecución    registro
+```
+
+1. **`strategies/`**: marca la señal, el stop y el objetivo.
+2. **`analysis/`**: puntúa de 0 a 10 y explica por qué. Descarta la compra si hay resultados de la empresa en 3 días o menos, si falta liquidez o si no se llega al mínimo del perfil.
+3. **`capital/sizing.py`**: calcula las acciones. Manda el menor de tres límites: riesgo, peso en la cartera y efectivo.
+4. **`risk/manager.py`**: comprueba todos los límites y devuelve un veredicto con la **huella** de la orden.
+5. **`brokers/simulated.py`**: solo ejecuta si el veredicto es PASS y la huella coincide. Nadie puede cambiar la orden después de aprobarla.
+6. **`journal/store.py`**: guarda la compra y descuenta el efectivo en una sola transacción.
+
+## Decisiones de diseño
+
+- **El estado está en la base de datos, no en memoria.** Si el servidor se reinicia, el agente sigue donde estaba. Repetir un ciclo no duplica nada.
+- **Cada pieza externa tiene una interfaz** (`PriceSource`, `QuoteSource`, `EventSource`, `Broker`, `Notifier`). Los tests usan versiones falsas y no necesitan internet.
+- **Determinista.** La simulación Monte Carlo usa una semilla calculada con el activo y la fecha: con los mismos datos sale la misma decisión.
+- **Ante la duda, no compra.** Sin cotización reciente, sin cierre del día o con un posible split, espera.
+- **El botón de parada frena las compras, no las ventas.** Así los stops siguen limitando pérdidas.
+- **Splits.** Los precios de Yahoo se reajustan hacia atrás. La caché lo detecta y se renueva, y la posición se ajusta para que un split 2x1 no parezca una caída del 50 %.
+
+## Órdenes
+
+| Orden | Para qué |
+|---|---|
+| `uv run broker` | Arranca el agente 24/7 |
+| `uv run broker once` | Una sola pasada con lo que toque ahora |
+| `uv run broker status` | Estado de la cuenta |
+| `uv run broker report` | Resultados de operaciones y decisiones |
+| `uv run broker stop` / `resume` | Botón de parada |
+| `uv run broker backup` | Copia del diario |
+| `uv run python -m broker.scanner` | Señales de hoy, sin guardar nada |
+| `uv run python backtest/run_breakout.py` | Backtest de la estrategia |
+| `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
+
+La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
+
+### Telegram
+
+1. Crea un bot con [@BotFather](https://t.me/BotFather) y copia el token en `TELEGRAM_BOT_TOKEN`.
+2. Escribe algo al bot y abre `https://api.telegram.org/bot<TOKEN>/getUpdates`: tu `TELEGRAM_CHAT_ID` es el número de `chat.id`.
+3. Comandos: `/parar`, `/reanudar` y `/estado`.
+
+## Qué dicen los datos (23 de diciembre de 2026)
+
+| 2015 – 2026, 50 acciones | Estrategia de ruptura | S&P 500 (SPY) |
+|---|---|---|
+| Rentabilidad anual | 6,0 % | 13,0 % |
+| Peor caída | −18,8 % | −33,7 % |
+| Operaciones (ganadoras) | 1.667 (48 %) | — |
+
+- **La estrategia no bate al índice.** Cae menos, pero gana menos de la mitad.
+- **El resultado real sería aún peor**: la lista son las 50 mayores empresas de *hoy*, es decir, las que ya sabemos que subieron (sesgo de supervivencia).
+- **La puntuación del análisis no predice el resultado**: en 1.521 señales pasadas, su correlación con la ganancia es −0,03. Los pesos no se han ajustado para mejorarla, porque optimizar con los mismos datos con los que se mide da resultados falsos.
+
+## Limitaciones conocidas
+
+- **Noticias**: solo titulares de Yahoo y una lista de palabras de alerta. Faltan las presentaciones oficiales (SEC 8-K).
+- **Ventas**: stop, objetivo y plazo máximo. Faltan el *trailing stop* y el deterioro técnico; habría que probarlos antes en el backtest.
+- **Vigilancia cada 5 minutos**: entre dos miradas, el precio puede atravesar el stop y la venta se hace al precio que haya.
+- **Ventas parciales**: el diario las admite, pero la v1 siempre cierra la posición entera.
+- **Cuenta en dólares**: los euros se calculan al vender con el cambio de cada día.
