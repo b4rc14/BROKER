@@ -312,6 +312,15 @@ def test_runner_stops_when_asked(world: World, monkeypatch: pytest.MonkeyPatch) 
     assert len(ticks) == 1
 
 
+def test_agent_sells_at_levels_set_by_hand(world: World) -> None:
+    world.close_day()
+    world.trade(OPENING, 100.0)
+    position = world.journal.open_positions()[0]
+    assert world.journal.set_levels(position, stop=99.0, target=position.target, at=OPENING)
+    world.trade(OPENING + timedelta(minutes=5), 98.9)  # por encima del stop original
+    assert list(world.journal.table("trades")["reason"]) == ["stop"]
+
+
 def test_settings_change_while_running(world: World) -> None:
     """Al desactivar la operativa se cancela lo pendiente, pero se siguen vigilando las ventas."""
 

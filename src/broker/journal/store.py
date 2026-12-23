@@ -364,6 +364,29 @@ class Journal:
             (price, at.isoformat(), position_id),
         )
 
+    def set_levels(self, position: Position, *, stop: float, target: float, at: datetime) -> bool:
+        """Cambia el stop y el objetivo a mano y lo apunta en el historial de cambios.
+
+        Devuelve False, sin tocar nada, si la posición ha cambiado desde que se leyó (el agente
+        la ha vendido o ajustado por un split): los precios pedidos ya no tendrían sentido.
+        """
+        updated = self._db.execute(
+            "UPDATE positions SET stop = ?, target = ? "
+            "WHERE id = ? AND quantity = ? AND stop = ? AND target = ?",
+            (stop, target, position.id, position.quantity, position.stop, position.target),
+        )
+        if updated.rowcount != 1:
+            return False
+        for levels in ((position.stop, position.target), (stop, target)):
+            self.record_config(
+                {
+                    f"{name}:{position.ticker}:{position.id}": f"{value:.2f}"
+                    for name, value in zip(("stop", "target"), levels, strict=True)
+                },
+                at,
+            )
+        return True
+
     def apply_split(self, position: Position, factor: float) -> None:
         """Ajusta una posición tras un split. `factor` = precio nuevo / precio antiguo.
 

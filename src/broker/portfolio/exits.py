@@ -1,8 +1,11 @@
 """Vigilancia de venta: cuándo hay que cerrar una posición."""
 
+import math
 from datetime import date
 
 import pandas as pd
+
+from broker.risk.profiles import RiskProfile
 
 # Un cierre pasado solo cambia si la fuente lo reajusta. Un dividendo lo mueve un poco; por
 # encima de este cambio se considera un split (el más pequeño habitual, 5x4, lo mueve un 20 %).
@@ -20,6 +23,34 @@ def exit_reason(
     # El último día se vende cerca del cierre; si ya se ha pasado de plazo, cuanto antes.
     if sessions > max_sessions or (sessions == max_sessions and near_close):
         return "time"
+    return None
+
+
+def lowest_stop(
+    *, entry_price: float, quantity: int, stop: float, equity: float, profile: RiskProfile
+) -> float:
+    """Stop más bajo que se puede poner a mano sin saltarse los límites de riesgo del perfil.
+
+    Son los mismos dos límites que en la compra. Si el stop actual ya está por debajo (porque la
+    cuenta ha bajado o el perfil es otro), se puede dejar como está, pero no alejarlo más.
+    """
+    by_risk = entry_price - profile.risk_per_trade * equity / quantity
+    by_distance = entry_price * (1 - profile.max_stop_distance_pct)
+    return min(stop, max(by_risk, by_distance))
+
+
+def levels_error(*, stop: float, target: float, price: float, lowest: float) -> str | None:
+    """Motivo por el que no se aceptan un stop y un objetivo puestos a mano, o None si valen."""
+    if not (math.isfinite(stop) and math.isfinite(target)):
+        return "El stop y el objetivo tienen que ser números."
+    now, minimum = (f"{value:.2f} $".replace(".", ",") for value in (price, lowest))
+    if stop >= price:
+        return f"El stop tiene que estar por debajo del precio actual ({now})."
+    if target <= price:
+        return f"El objetivo tiene que estar por encima del precio actual ({now})."
+    # Un céntimo de margen: el panel trabaja con precios redondeados.
+    if stop < lowest - 0.01:
+        return f"Con tu perfil de riesgo, el stop no puede bajar de {minimum}."
     return None
 
 

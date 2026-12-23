@@ -9,6 +9,8 @@ from typing import Any
 import pandas as pd
 
 from broker.journal.store import Journal
+from broker.portfolio.exits import lowest_stop
+from broker.risk.profiles import RiskProfile
 from broker.scheduler.market_calendar import (
     NEW_YORK,
     is_session,
@@ -168,7 +170,24 @@ def known_tickers(journal: Journal, watchlist: list[str]) -> list[str]:
     return sorted({*watchlist, *(str(row["ticker"]) for row in journal.rows("decisions"))})
 
 
-def stock(journal: Journal, ticker: str, saved_prices: pd.DataFrame | None, now: datetime) -> Row:
+def lowest_stop_for(position: Row, profile: RiskProfile) -> float:
+    """Stop más bajo permitido para una posición de `positions`."""
+    return lowest_stop(
+        entry_price=position["entry_price"],
+        quantity=position["quantity"],
+        stop=position["stop"],
+        equity=position["value"] / position["weight_pct"] * 100,
+        profile=profile,
+    )
+
+
+def stock(
+    journal: Journal,
+    ticker: str,
+    saved_prices: pd.DataFrame | None,
+    profile: RiskProfile,
+    now: datetime,
+) -> Row:
     """Ficha de una acción: sus precios y todo lo que el agente ha hecho con ella."""
     position = next((row for row in positions(journal, now) if row["ticker"] == ticker), None)
     prices: list[Row] = []
@@ -190,6 +209,7 @@ def stock(journal: Journal, ticker: str, saved_prices: pd.DataFrame | None, now:
         "ticker": ticker,
         "prices": prices,
         "position": position,
+        "lowest_stop": lowest_stop_for(position, profile) if position else None,
         "trades": [row for row in trades(journal)["trades"] if row["ticker"] == ticker],
         "decisions": decisions(journal, ticker),
     }

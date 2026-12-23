@@ -18,6 +18,7 @@ from broker.api.auth import SESSION_DURATION, Auth, TooManyAttemptsError
 from broker.config import Config
 from broker.data.cache import CachedPriceSource
 from broker.journal.store import Journal
+from broker.portfolio.exits import levels_error
 from broker.risk.profiles import PROFILES
 from broker.settings import (
     BREAKOUT_LIMITS,
@@ -62,6 +63,15 @@ class SettingsBody(BaseModel):
     trading_enabled: bool
     breakout_enabled: bool
     breakout: BreakoutParams
+
+
+class LevelsBody(BaseModel):
+    """Stop y objetivo puestos a mano para una posición."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    stop: float
+    target: float
 
 
 def create_app(options: PanelOptions) -> FastAPI:
@@ -177,7 +187,32 @@ def create_app(options: PanelOptions) -> FastAPI:
             if ticker not in tickers:
                 raise HTTPException(404, "El agente no sigue esta acción.")
             saved = options.prices.saved_prices(ticker)
-            return {"tickers": tickers} | queries.stock(journal, ticker, saved, datetime.now(UTC))
+            profile = PROFILES[load_settings(journal, options.config).risk_profile]
+            return {"tickers": tickers} | queries.stock(
+                journal, ticker, saved, profile, datetime.now(UTC)
+            )
+
+    @app.put("/api/positions/{position_id}/levels")
+    def put_levels(position_id: int, body: LevelsBody) -> dict[str, bool]:
+        """Cambia el stop y el objetivo de una posición. El agente los usa en su próximo ciclo."""
+        now = datetime.now(UTC)
+        with open_journal() as journal:
+            position = next((p for p in journal.open_positions() if p.id == position_id), None)
+            row = next((r for r in queries.positions(journal, now) if r["id"] == position_id), None)
+            if position is None or row is None:
+                raise HTTPException(404, "Esta posición ya está cerrada.")
+            profile = PROFILES[load_settings(journal, options.config).risk_profile]
+            error = levels_error(
+                stop=body.stop,
+                target=body.target,
+                price=row["price"],
+                lowest=queries.lowest_stop_for(row, profile),
+            )
+            if error:
+                raise HTTPException(422, error)
+            if not journal.set_levels(position, stop=body.stop, target=body.target, at=now):
+                raise HTTPException(409, "La posición acaba de cambiar. Revisa los datos.")
+        return {"ok": True}
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:

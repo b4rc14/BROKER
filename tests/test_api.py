@@ -114,6 +114,7 @@ def logged(client: TestClient) -> TestClient:
         ("GET", "stocks/AAA"),
         ("GET", "settings"),
         ("PUT", "settings"),
+        ("PUT", "positions/1/levels"),
         ("POST", "stop"),
         ("POST", "resume"),
         ("GET", "ruta-que-no-existe"),
@@ -212,6 +213,52 @@ def test_stock_page(logged: TestClient) -> None:
 @pytest.mark.parametrize("ticker", ["ZZZ", "aaa", "..%5Coffline%5CAAA", "%2E%2E%2Fbroker"])
 def test_unknown_stocks_are_rejected(logged: TestClient, ticker: str) -> None:
     assert logged.get(f"/api/stocks/{ticker}").status_code == 404
+
+
+def test_change_levels(logged: TestClient, database: Path) -> None:
+    # Cuenta de 10.147 $ con perfil moderado: 1 % de riesgo entre 10 acciones, unos 10 $ cada una.
+    assert logged.get("/api/stocks/AAA").json()["lowest_stop"] == pytest.approx(89.853)
+    # Bajarlo dentro del límite, y después subirlo por encima de la entrada.
+    for stop, target in ((90.0, 120.0), (102.0, 108.0)):
+        body = {"stop": stop, "target": target}
+        assert logged.put("/api/positions/1/levels", json=body).status_code == 200
+        row = logged.get("/api/positions").json()[0]
+        assert (row["stop"], row["target"], row["entry_price"]) == (stop, target, 100.0)
+    changes = logged.get("/api/settings").json()["changes"]
+    assert [(c["name"], c["old_value"], c["new_value"]) for c in changes][-2:] == [
+        ("target:AAA:1", "110.00", "120.00"),
+        ("stop:AAA:1", "95.00", "90.00"),
+    ]
+    # Si el agente cambia la posición mientras tanto, no se pisa su cambio.
+    journal = Journal(database)
+    old = journal.open_positions()[0]
+    journal.apply_split(old, 0.5)
+    assert not journal.set_levels(old, stop=101.0, target=130.0, at=NOW)
+    assert journal.open_positions()[0].stop == 51.0
+    journal.close()
+
+
+@pytest.mark.parametrize(
+    ("stop", "target"),
+    [
+        (105.0, 120.0),  # vendería al momento
+        (95.0, 104.0),  # vendería al momento
+        (89.0, 120.0),  # más riesgo del que permite el perfil
+        (-5.0, 120.0),
+        (95.0, None),
+        ("NaN", 120.0),
+    ],
+)
+def test_bad_levels_are_rejected(logged: TestClient, stop: object, target: object) -> None:
+    body = {"stop": stop, "target": target}
+    assert logged.put("/api/positions/1/levels", json=body).status_code == 422
+    row = logged.get("/api/positions").json()[0]
+    assert (row["stop"], row["target"]) == (95.0, 110.0)
+
+
+def test_closed_positions_have_no_levels(logged: TestClient) -> None:
+    body = {"stop": 95.0, "target": 120.0}
+    assert logged.put("/api/positions/2/levels", json=body).status_code == 404
 
 
 def test_stop_button(logged: TestClient, database: Path) -> None:
