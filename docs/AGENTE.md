@@ -66,6 +66,7 @@ uv run broker panel                          # panel con tu cuenta simulada
 Se abre en http://127.0.0.1:8000. Para el panel real hay que poner `PANEL_PASSWORD` (12 caracteres o más) en `.env`. El agente (`uv run broker`) y el panel son dos procesos: cada uno va en su terminal.
 
 - **El panel no opera ni descarga precios.** Muestra lo que el agente guarda en el diario, así que los precios se actualizan cada 5 minutos con la bolsa abierta y el agente encendido.
+- **Ficha de cada acción.** Al pulsar el nombre de una acción se ve su gráfico de hasta un año, en línea o en velas, con las compras y las ventas. Solo las acciones en cartera se actualizan durante la sesión; las demás cambian con cada cierre. El histórico está ajustado por dividendos y puede variar un poco respecto al precio al que se operó.
 - **Los ajustes guardados en el panel mandan sobre los del `.env`.** El agente los aplica en su siguiente pasada (10 segundos) y quedan en el historial.
 - **La demostración** hace pasar al agente real por los últimos meses con precios reales, en `data/demo.db`. No incluye noticias. Con `--reset` se vuelve a crear.
 - **Falta el reparto del capital** entre estrategias: llegará con la estrategia de largo plazo (v2).
