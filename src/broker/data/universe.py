@@ -100,14 +100,18 @@ def load_index_history(folder: Path) -> IndexHistory:
 def _download(name: str, folder: Path) -> Path:
     """Descarga un archivo si no está ya en disco."""
     path = folder / DATA_VERSION[:8] / name.rsplit("/", 1)[-1].replace("%20", "_")
-    if not path.exists():
-        try:
-            with urllib.request.urlopen(f"{BASE_URL}/{name}", timeout=30) as response:
-                content = response.read()
-        except OSError as exc:
-            raise DataSourceError(
-                f"No se puede descargar la composición del índice: {exc}"
-            ) from exc
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+    download_once(f"{BASE_URL}/{name}", path)
     return path
+
+
+def download_once(url: str, path: Path) -> None:
+    """Descarga `url` en `path` si no está ya en disco."""
+    if path.exists():
+        return
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            content = response.read()
+    except OSError as exc:
+        raise DataSourceError(f"No se puede descargar {url}: {exc}") from exc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)

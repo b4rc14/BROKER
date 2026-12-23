@@ -4,6 +4,9 @@ En cada fecha solo se usan los resultados que ya se habían presentado a la SEC.
 es la de `FundamentalParams`, fijada antes de ver resultados. Las variantes NO sirven para elegir
 la mejor: solo muestran si el resultado depende de un valor concreto.
 
+El límite por sector se añadió después de la primera prueba. Las empresas que ya no están en el
+índice no tienen sector conocido y no cuentan para el límite.
+
 La primera vez descarga los resultados y los cierres de unas 600 empresas (unos minutos).
 """
 
@@ -22,6 +25,7 @@ from broker.backtest.universe_data import UniverseData, load_universe_data
 from broker.data.errors import DataSourceError
 from broker.data.fundamentals import Fundamentals, fundamentals_history, latest
 from broker.data.market_value import MarketCloseSource, shares_today
+from broker.data.sectors import load_sectors
 from broker.data.sources.sec import SecFactsSource
 from broker.logging_setup import use_utf8_output
 from broker.strategies.long_term.fundamental import Company, FundamentalParams, choose_portfolio
@@ -29,6 +33,7 @@ from broker.strategies.long_term.fundamental import Company, FundamentalParams, 
 START = date(2015, 1, 1)
 WARM_UP = timedelta(days=400)  # para la media de 200 sesiones del primer día
 MAIN = FundamentalParams()
+NO_SECTOR_LIMIT = replace(MAIN, max_per_sector=MAIN.positions)  # la regla de la primera prueba
 VARIANTS = {
     "10 posiciones": replace(MAIN, positions=10),
     "40 posiciones": replace(MAIN, positions=40),
@@ -76,6 +81,7 @@ class Lab:
                 data.prices,
             )
             self.data = {t: item for t, item in zip(data.prices, loaded, strict=True) if item}
+        self.sectors = load_sectors(Path("data/universe"))
         self.index_members = data.members
         self.members = data.members[list(self.data)]
         self._all_closes = pd.DataFrame({t: data.prices[t]["close"] for t in self.data})
@@ -110,6 +116,7 @@ class Lab:
                 market_value=shares * float(known.iloc[-1]),
                 price=float(prices[ticker]),
                 trend=float(trends[ticker]) if complete[ticker] else float("nan"),
+                sector=self.sectors.get(ticker, ""),
             )
         self._cache[key] = result
         return result
@@ -181,6 +188,7 @@ def main() -> None:
         sizes += lab.sizes
     main_runs = pd.DataFrame(shifted)
     chance = pd.DataFrame([describe(lab.random_portfolio(seed)) for seed in range(RANDOM_RUNS)])
+    free = pd.DataFrame([describe(lab.strategy(NO_SECTOR_LIMIT, day)) for day in OFFSETS])
     rows: dict[str, dict[str, float] | pd.Series] = {
         "S&P 500 (SPY)": describe(data.benchmark),
         "todas a partes iguales": describe(lab.equal_weight()),
@@ -189,6 +197,7 @@ def main() -> None:
         "LARGO PLAZO (media)": main_runs.mean(),
         "  peor día de revisión": main_runs.min(),
         "  mejor día de revisión": main_runs.max(),
+        "sin límite por sector (media)": free.mean(),
     }
     for name, params in VARIANTS.items():
         rows[f"variante: {name}"] = describe(lab.strategy(params))

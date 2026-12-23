@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -14,6 +15,7 @@ from broker.data.fundamentals import (
     parse_company_facts,
 )
 from broker.data.market_value import shares_today
+from broker.data.sectors import DATA_VERSION, load_sectors
 from broker.strategies.long_term.fundamental import (
     Company,
     FundamentalParams,
@@ -183,3 +185,31 @@ def test_portfolio_keeps_what_still_qualifies_and_fills_the_gaps() -> None:
 def test_old_results_are_not_used_as_new() -> None:
     history = fundamentals_history(parse_company_facts(company_facts(REPORTS)))
     assert date(2024, 8, 2) - history[-1].period_end < timedelta(days=PARAMS.max_age_days)
+
+
+def test_sector_limit_only_stops_new_purchases() -> None:
+    def in_sector(sector: str, revenue: float) -> Company:
+        # Mismo margen y mismo PER: solo cambia el crecimiento.
+        item = company(revenue=revenue, income=revenue / 10, value=revenue * 2)
+        return replace(item, sector=sector)
+
+    companies = {
+        "OIL1": in_sector("Energy", 1600),
+        "OIL2": in_sector("Energy", 1500),
+        "OIL3": in_sector("Energy", 1400),
+        "BANK": in_sector("Financials", 1300),
+        "NEW1": in_sector("", 1200),
+        "NEW2": in_sector("", 1100),
+    }
+    params = replace(PARAMS, positions=5, max_per_sector=1)
+    assert choose_portfolio(companies, [], params) == ["OIL1", "BANK", "NEW1", "NEW2"]
+    # Lo que ya se tiene se mantiene aunque supere el límite, y ocupa el sitio de otras.
+    assert choose_portfolio(companies, ["OIL2", "OIL3"], params) == [
+        *("OIL2", "OIL3", "BANK", "NEW1", "NEW2")
+    ]
+
+
+def test_sectors_use_yahoo_tickers(tmp_path: Path) -> None:
+    text = "Symbol,Security,GICS Sector\nBRK.B,Berkshire,Financials\nNA,Prueba,Energy\n"
+    (tmp_path / f"sectors-{DATA_VERSION[:8]}.csv").write_text(text, encoding="utf-8")
+    assert load_sectors(tmp_path) == {"BRK-B": "Financials", "NA": "Energy"}
