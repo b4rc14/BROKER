@@ -5,6 +5,17 @@ export interface Session {
   demo: boolean;
 }
 
+/** Fondo del S&P 500 donde está el dinero que no se usa. */
+export interface Fund {
+  quantity: number;
+  price: number;
+  price_at: string | null;
+  value: number;
+  unrealized: number;
+  realized: number;
+  orders: { id: number; at: string; side: string; quantity: number; price: number }[];
+}
+
 export interface Overview {
   now: string;
   agent: {
@@ -21,6 +32,7 @@ export interface Overview {
   benchmark_return_pct: number | null;
   cash: number;
   invested: number;
+  fund: Fund;
   positions: number;
   unrealized: number;
   realized: number;
@@ -217,6 +229,9 @@ export interface Settings {
   long_term_enabled: boolean;
   long_share_pct: number;
   transition_days: number;
+  fund_enabled: boolean;
+  strategy_share_pct: number;
+  min_cash_pct: number;
 }
 
 export interface SettingsResponse {
