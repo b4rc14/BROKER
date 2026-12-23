@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -52,6 +53,20 @@ class Position:
 
 
 @dataclass(frozen=True)
+class BuyOrder:
+    """Orden de compra puesta a mano que espera a su precio."""
+
+    id: int
+    ticker: str
+    quantity: int
+    limit_price: float
+    stop: float
+    target: float
+    reference_date: date
+    reference_close: float
+
+
+@dataclass(frozen=True)
 class Trade:
     """Resultado de una venta."""
 
@@ -81,8 +96,26 @@ class Journal:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         # WAL permite consultar el diario (`broker status`) mientras el agente escribe.
-        self._db.execute("PRAGMA journal_mode = WAL")
-        migrate(self._db)
+        try:
+            self._enable_wal()
+            migrate(self._db)
+        except BaseException:
+            self._db.close()  # si no, el archivo se quedaría abierto y quizá bloqueado
+            raise
+
+    def _enable_wal(self) -> None:
+        """Activa WAL, que queda guardado en el archivo: solo hace falta la primera vez.
+
+        SQLite no espera a otras conexiones para este cambio, así que se reintenta a mano.
+        """
+        for attempt in range(100):
+            try:
+                self._db.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError:
+                if attempt == 99:
+                    raise
+                time.sleep(0.05)
 
     def close(self) -> None:
         self._db.close()
@@ -248,27 +281,128 @@ class Journal:
             )
             if updated.rowcount != 1:
                 raise RuntimeError(f"La decisión {decision.id} ya no está pendiente.")
-            self._db.execute(
-                "INSERT INTO positions (decision_id, ticker, strategy, opened_at, entry_price, "
-                "quantity, entry_commission, entry_fx, stop, target, reference_date, "
-                "reference_close) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    decision.id,
-                    decision.ticker,
-                    decision.strategy,
-                    fill.at.isoformat(),
-                    fill.price,
-                    fill.quantity,
-                    fill.commission,
-                    fx,
-                    decision.stop,
-                    decision.target,
-                    # El cierre de la señal es el último conocido (el de hoy aún no existe).
-                    decision.signal_date.isoformat(),
-                    decision.price,
-                ),
+            self._insert_position(decision, fill, fx)
+
+    def _insert_position(self, decision: Decision, fill: Fill, fx: float | None) -> None:
+        """Guarda la posición y descuenta su coste. Solo se usa dentro de una transacción."""
+        self._db.execute(
+            "INSERT INTO positions (decision_id, ticker, strategy, opened_at, entry_price, "
+            "quantity, entry_commission, entry_fx, stop, target, reference_date, "
+            "reference_close) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                decision.id,
+                decision.ticker,
+                decision.strategy,
+                fill.at.isoformat(),
+                fill.price,
+                fill.quantity,
+                fill.commission,
+                fx,
+                decision.stop,
+                decision.target,
+                # El cierre de la señal es el último conocido (el de hoy aún no existe).
+                decision.signal_date.isoformat(),
+                decision.price,
+            ),
+        )
+        self._add_cash(-(fill.quantity * fill.price + fill.commission))
+
+    # --- Órdenes puestas a mano -------------------------------------------------------------
+
+    def add_order(
+        self,
+        *,
+        at: datetime,
+        ticker: str,
+        quantity: int,
+        limit_price: float,
+        stop: float,
+        target: float,
+        reference_date: date,
+        reference_close: float,
+    ) -> bool:
+        """Guarda una orden de compra. Devuelve False si esa acción ya tiene una activa."""
+        cursor = self._db.execute(
+            "INSERT INTO orders (created_at, ticker, quantity, limit_price, stop, target, "
+            "reference_date, reference_close) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT DO NOTHING",
+            (
+                at.isoformat(),
+                ticker,
+                quantity,
+                limit_price,
+                stop,
+                target,
+                reference_date.isoformat(),
+                reference_close,
+            ),
+        )
+        return cursor.rowcount == 1
+
+    def active_orders(self) -> list[BuyOrder]:
+        rows = self._db.execute("SELECT * FROM orders WHERE status = 'active' ORDER BY id")
+        return [
+            BuyOrder(
+                reference_date=date.fromisoformat(row["reference_date"]),
+                **{
+                    name: row[name]
+                    for name in (
+                        *("id", "ticker", "quantity", "limit_price"),
+                        *("stop", "target", "reference_close"),
+                    )
+                },
             )
-            self._add_cash(-(fill.quantity * fill.price + fill.commission))
+            for row in rows
+        ]
+
+    def close_order(self, order_id: int, status: str, reason: str, at: datetime) -> bool:
+        """Marca una orden como ejecutada o cancelada. Devuelve False si ya no estaba activa."""
+        cursor = self._db.execute(
+            "UPDATE orders SET status = ?, reason = ?, closed_at = ? "
+            "WHERE id = ? AND status = 'active'",
+            (status, reason, at.isoformat(), order_id),
+        )
+        return cursor.rowcount == 1
+
+    def fill_order(
+        self,
+        order: BuyOrder,
+        fill: Fill,
+        *,
+        strategy: str,
+        signal_date: date,
+        close: float,
+        fx: float | None,
+    ) -> None:
+        """Registra la compra de una orden, todo o nada: orden, decisión, posición y efectivo.
+
+        `signal_date` y `close` son la última sesión cerrada y su cierre.
+        """
+        with self.transaction():
+            # Si se acaba de cancelar desde el panel, no se compra.
+            if not self.close_order(order.id, "executed", "comprada", fill.at):
+                raise RuntimeError(f"La orden {order.id} ya no está activa.")
+            added = self.add_decision(
+                at=fill.at,
+                signal_date=signal_date,
+                ticker=order.ticker,
+                strategy=strategy,
+                status="executed",
+                reason=f"orden puesta a mano a {order.limit_price:.2f} $",
+                score=0.0,  # no pasa por el análisis
+                reasoning={},
+                price=close,
+                stop=order.stop,
+                target=order.target,
+            )
+            if not added:
+                raise RuntimeError(f"Ya se ha comprado {order.ticker} a mano en esta sesión.")
+            decision = next(
+                item
+                for item in reversed(self.decisions("executed"))
+                if (item.ticker, item.strategy) == (order.ticker, strategy)
+            )
+            self._insert_position(decision, fill, fx)
 
     def close_position(
         self, position: Position, fill: Fill, *, reason: str, fx: float | None, kind: str
@@ -446,7 +580,15 @@ class Journal:
         return [dict(row) for row in self._select_all(name)]
 
     def _select_all(self, name: str) -> sqlite3.Cursor:
-        known = {"decisions", "evaluations", "positions", "trades", "equity", "config_changes"}
+        known = {
+            "decisions",
+            "evaluations",
+            "positions",
+            "trades",
+            "equity",
+            "config_changes",
+            "orders",
+        }
         # El nombre de una tabla no se puede pasar como parámetro SQL: se valida aquí.
         if name not in known:
             raise ValueError(f"Tabla desconocida: {name}")

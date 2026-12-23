@@ -8,8 +8,10 @@ from typing import Any
 
 import pandas as pd
 
+from broker.capital.sizing import position_size
 from broker.journal.store import Journal
 from broker.portfolio.exits import lowest_stop
+from broker.risk.manager import AccountSnapshot
 from broker.risk.profiles import RiskProfile
 from broker.scheduler.market_calendar import (
     NEW_YORK,
@@ -179,6 +181,47 @@ def lowest_stop_for(position: Row, profile: RiskProfile) -> float:
         equity=position["value"] / position["weight_pct"] * 100,
         profile=profile,
     )
+
+
+def account_snapshot(journal: Journal, now: datetime) -> AccountSnapshot:
+    """Foto de la cuenta para comprobar una orden que se ejecutará más adelante.
+
+    No cuentan los límites de hoy (compras hechas, pérdidas, botón de parada): cuando llegue el
+    momento de comprar pueden ser distintos, y el agente los comprueba entonces.
+    """
+    rows = positions(journal, now)
+    return AccountSnapshot(
+        cash=journal.cash,
+        position_values={row["ticker"]: row["value"] for row in rows},
+        position_quantities={row["ticker"]: row["quantity"] for row in rows},
+    )
+
+
+def orders(journal: Journal) -> list[Row]:
+    """Órdenes puestas a mano: primero las activas y después las últimas cerradas."""
+    rows = sorted(journal.rows("orders"), key=lambda row: int(row["id"]), reverse=True)
+    return sorted(rows, key=lambda row: row["status"] != "active")[:30]
+
+
+def suggested_order(
+    price: float, account: AccountSnapshot, profile: RiskProfile, commission_rate: float
+) -> Row:
+    """Valores con los que se abre el formulario. Son un punto de partida, no un consejo."""
+    limit = round(price * 0.97, 2)
+    stop = round(limit * 0.95, 2)
+    most = position_size(
+        account=account,
+        price=limit,
+        stop=stop,
+        profile=profile,
+        commission_rate=commission_rate,
+    )
+    return {
+        "quantity": max(1, most),
+        "limit_price": limit,
+        "stop": stop,
+        "target": round(limit * 1.10, 2),
+    }
 
 
 def stock(

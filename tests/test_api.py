@@ -1,5 +1,6 @@
 """Tests de la API del panel: seguridad, datos y ajustes."""
 
+import shutil
 from collections.abc import Iterator
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -89,6 +90,7 @@ def client(database: Path, tmp_path: Path) -> Iterator[TestClient]:
         "2026-11-27,98,101,97,99,1000\n2026-11-30,99,102,98,100,1000\n2026-12-01,99",
         encoding="utf-8",
     )
+    shutil.copy(folder / "offline" / "AAA.csv", folder / "offline" / "CCC.csv")
     prices = CachedPriceSource(OfflineSource(), folder)
     app = create_app(
         PanelOptions(CONFIG, database, Auth(PASSWORD), tmp_path / "web", prices, ["AAA", "CCC"])
@@ -115,6 +117,9 @@ def logged(client: TestClient) -> TestClient:
         ("GET", "settings"),
         ("PUT", "settings"),
         ("PUT", "positions/1/levels"),
+        ("GET", "orders"),
+        ("POST", "orders"),
+        ("POST", "orders/1/cancel"),
         ("POST", "stop"),
         ("POST", "resume"),
         ("GET", "ruta-que-no-existe"),
@@ -259,6 +264,46 @@ def test_bad_levels_are_rejected(logged: TestClient, stop: object, target: objec
 def test_closed_positions_have_no_levels(logged: TestClient) -> None:
     body = {"stop": 95.0, "target": 120.0}
     assert logged.put("/api/positions/2/levels", json=body).status_code == 404
+
+
+ORDER = {"ticker": "CCC", "quantity": 5, "limit_price": 95.0, "stop": 90.0, "target": 110.0}
+
+
+def test_create_and_cancel_order(logged: TestClient) -> None:
+    stock = logged.get("/api/stocks/CCC").json()
+    assert stock["order"] is None
+    # Lo que se propone en el formulario siempre se puede aceptar.
+    suggested = {"ticker": "CCC"} | stock["suggested_order"]
+    assert logged.post("/api/orders", json=suggested).status_code == 200
+    assert logged.post("/api/orders", json=ORDER).status_code == 409  # una por acción
+    order = logged.get("/api/stocks/CCC").json()["order"]
+    assert (order["status"], order["reference_date"]) == ("active", "2026-11-30")
+    assert logged.post(f"/api/orders/{order['id']}/cancel").status_code == 200
+    assert logged.post(f"/api/orders/{order['id']}/cancel").status_code == 409
+    assert logged.post("/api/orders", json=ORDER).status_code == 200
+    assert [row["status"] for row in logged.get("/api/orders").json()] == ["active", "cancelled"]
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ({"ticker": "ZZZ"}, 404),
+        ({"ticker": "BBB"}, 422),  # sin precios guardados
+        ({"ticker": "AAA"}, 422),  # ya está en cartera
+        ({"quantity": 0}, 422),
+        ({"quantity": 1.5}, 422),
+        ({"quantity": 1000}, 422),  # supera los límites del perfil
+        ({"stop": 95.0}, 422),
+        ({"stop": 10.0}, 422),  # demasiado lejos
+        ({"target": 95.0}, 422),
+        ({"limit_price": "NaN"}, 422),
+    ],
+)
+def test_bad_orders_are_rejected(
+    logged: TestClient, change: dict[str, object], status: int
+) -> None:
+    assert logged.post("/api/orders", json=ORDER | change).status_code == status
+    assert logged.get("/api/orders").json() == []
 
 
 def test_stop_button(logged: TestClient, database: Path) -> None:

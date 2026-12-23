@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
+import pandas as pd
 from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,10 +16,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from broker.api import queries
 from broker.api.auth import SESSION_DURATION, Auth, TooManyAttemptsError
+from broker.brokers.simulated import SimulatedBroker
 from broker.config import Config
 from broker.data.cache import CachedPriceSource
 from broker.journal.store import Journal
 from broker.portfolio.exits import levels_error
+from broker.portfolio.orders import MAX_ACTIVE_ORDERS, order_rejection
+from broker.risk.manager import Order, RiskManager
 from broker.risk.profiles import PROFILES
 from broker.settings import (
     BREAKOUT_LIMITS,
@@ -30,6 +34,7 @@ from broker.settings import (
 from broker.strategies.short_term.breakout import BreakoutParams
 
 COOKIE = "broker_session"
+COMMISSION_RATE = SimulatedBroker().commission_rate
 # Cabecera que envía el panel. Otra web no puede añadirla a una petición sin permiso, así que
 # no puede pulsar el botón de parada ni cambiar ajustes en mi nombre (ataque CSRF).
 CSRF_HEADER = "x-broker-panel"
@@ -70,6 +75,18 @@ class LevelsBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
+    stop: float
+    target: float
+
+
+class OrderBody(BaseModel):
+    """Orden de compra: cuántas acciones, a qué precio como máximo y cuándo vender después."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    ticker: str
+    quantity: int
+    limit_price: float
     stop: float
     target: float
 
@@ -188,9 +205,65 @@ def create_app(options: PanelOptions) -> FastAPI:
                 raise HTTPException(404, "El agente no sigue esta acción.")
             saved = options.prices.saved_prices(ticker)
             profile = PROFILES[load_settings(journal, options.config).risk_profile]
-            return {"tickers": tickers} | queries.stock(
-                journal, ticker, saved, profile, datetime.now(UTC)
+            now = datetime.now(UTC)
+            result = queries.stock(journal, ticker, saved, profile, now)
+            active = [row for row in queries.orders(journal) if row["status"] == "active"]
+            order = next((row for row in active if row["ticker"] == ticker), None)
+            suggested = None
+            # Solo se puede pedir una compra de algo que no se tiene y cuyo precio se conoce.
+            if order is None and result["position"] is None and result["prices"]:
+                suggested = queries.suggested_order(
+                    result["prices"][-1]["close"],
+                    queries.account_snapshot(journal, now),
+                    profile,
+                    COMMISSION_RATE,
+                )
+            return {"tickers": tickers, "order": order, "suggested_order": suggested} | result
+
+    @app.get("/api/orders")
+    def orders() -> list[dict[str, Any]]:
+        with open_journal() as journal:
+            return queries.orders(journal)
+
+    @app.post("/api/orders")
+    def create_order(body: OrderBody) -> dict[str, bool]:
+        """Guarda una orden de compra. La ejecuta el agente cuando el precio baje hasta ella."""
+        now = datetime.now(UTC)
+        with open_journal() as journal:
+            if body.ticker not in queries.known_tickers(journal, options.watchlist):
+                raise HTTPException(404, "El agente no sigue esta acción.")
+            saved = options.prices.saved_prices(body.ticker)
+            closes = None if saved is None else saved["close"].dropna()
+            if closes is None or closes.empty:
+                raise HTTPException(422, "Todavía no hay precios guardados de esta acción.")
+            if len(journal.active_orders()) >= MAX_ACTIVE_ORDERS:
+                raise HTTPException(422, f"Hay un máximo de {MAX_ACTIVE_ORDERS} órdenes activas.")
+            profile = PROFILES[load_settings(journal, options.config).risk_profile]
+            reason = order_rejection(
+                Order("buy", body.ticker, body.quantity, body.limit_price, body.stop, body.target),
+                queries.account_snapshot(journal, now),
+                RiskManager(profile, COMMISSION_RATE),
+                COMMISSION_RATE,
             )
+            if reason:
+                raise HTTPException(422, f"No se puede: {reason}.")
+            added = journal.add_order(
+                at=now,
+                **body.model_dump(),
+                reference_date=pd.Timestamp(str(closes.index[-1])).date(),
+                reference_close=float(closes.iloc[-1]),
+            )
+            if not added:
+                raise HTTPException(409, "Ya hay una orden activa de esta acción.")
+        return {"ok": True}
+
+    @app.post("/api/orders/{order_id}/cancel")
+    def cancel_order(order_id: int) -> dict[str, bool]:
+        with open_journal() as journal:
+            now = datetime.now(UTC)
+            if not journal.close_order(order_id, "cancelled", "cancelada desde el panel", now):
+                raise HTTPException(409, "Esta orden ya no está activa.")
+        return {"ok": True}
 
     @app.put("/api/positions/{position_id}/levels")
     def put_levels(position_id: int, body: LevelsBody) -> dict[str, bool]:

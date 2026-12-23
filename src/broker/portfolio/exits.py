@@ -13,13 +13,24 @@ SPLIT_THRESHOLD = 0.15
 
 
 def exit_reason(
-    *, price: float, stop: float, target: float, sessions: int, max_sessions: int, near_close: bool
+    *,
+    price: float,
+    stop: float,
+    target: float,
+    sessions: int,
+    max_sessions: int | None,
+    near_close: bool,
 ) -> str | None:
-    """Motivo para vender ahora, o None. Son las mismas reglas que en el backtest."""
+    """Motivo para vender ahora, o None. Son las mismas reglas que en el backtest.
+
+    `max_sessions` es None si no hay plazo máximo.
+    """
     if price <= stop:
         return "stop"
     if price >= target:
         return "target"
+    if max_sessions is None:
+        return None
     # El último día se vende cerca del cierre; si ya se ha pasado de plazo, cuanto antes.
     if sessions > max_sessions or (sessions == max_sessions and near_close):
         return "time"
