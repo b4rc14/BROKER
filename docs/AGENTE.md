@@ -55,6 +55,23 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 
 La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
 
+### Panel de control
+
+```bash
+cd web && npm ci && npm run build && cd ..   # solo la primera vez o si cambia web/
+uv run broker demo                           # panel con datos de demostración, sin .env
+uv run broker panel                          # panel con tu cuenta simulada
+```
+
+Se abre en http://127.0.0.1:8000. Para el panel real hay que poner `PANEL_PASSWORD` (12 caracteres o más) en `.env`. El agente (`uv run broker`) y el panel son dos procesos: cada uno va en su terminal.
+
+- **El panel no opera ni descarga precios.** Muestra lo que el agente guarda en el diario, así que los precios se actualizan cada 5 minutos con la bolsa abierta y el agente encendido.
+- **Los ajustes guardados en el panel mandan sobre los del `.env`.** El agente los aplica en su siguiente pasada (10 segundos) y quedan en el historial.
+- **La demostración** hace pasar al agente real por los últimos meses con precios reales, en `data/demo.db`. No incluye noticias. Con `--reset` se vuelve a crear.
+- **Falta el reparto del capital** entre estrategias: llegará con la estrategia de largo plazo (v2).
+
+Cómo está hecho: `src/broker/api/` (FastAPI) y `web/` (React + TypeScript, sin librerías de gráficas).
+
 ### Telegram
 
 1. Crea un bot con [@BotFather](https://t.me/BotFather) y copia el token en `TELEGRAM_BOT_TOKEN`.

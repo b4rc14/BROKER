@@ -1,0 +1,22 @@
+# Panel de control web. Solo escucha en 127.0.0.1: el HTTPS lo pone Caddy (ver README.md).
+[Unit]
+Description=Panel de control de Broker
+After=network.target
+
+[Service]
+User=broker
+WorkingDirectory=/opt/broker
+ExecStart=/opt/broker/.venv/bin/broker panel
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/broker/data
+CacheDirectory=broker
+Environment=XDG_CACHE_HOME=/var/cache/broker
+
+[Install]
+WantedBy=multi-user.target

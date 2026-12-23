@@ -5,6 +5,7 @@ Configuración para tener el agente funcionando 24/7 en un servidor Linux con sy
 | Archivo | Para qué sirve |
 |---|---|
 | `broker.service` | Arranca el agente con el servidor y lo reinicia si se cae |
+| `broker-panel.service` | Sirve el panel de control, solo dentro del servidor |
 | `broker-backup.service` | Hace una copia del diario en `data/backups/` |
 | `broker-backup.timer` | Lanza esa copia cada noche |
 
@@ -31,6 +32,25 @@ sudo cp deploy/broker*.service deploy/broker-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now broker.service broker-backup.timer
 ```
+
+## Panel de control con HTTPS
+
+El panel solo escucha dentro del servidor (127.0.0.1). Para abrirlo desde fuera hace falta un dominio y [Caddy](https://caddyserver.com), que se encarga del certificado HTTPS.
+
+```bash
+# 1. Compilar el panel (hace falta Node 24). También se puede compilar en otro equipo y copiar web/dist
+cd /opt/broker/web && sudo -u broker npm ci && sudo -u broker npm run build
+
+# 2. En .env: PANEL_PASSWORD y PANEL_DOMAIN=broker.midominio.es
+# 3. En /etc/caddy/Caddyfile:
+#      broker.midominio.es {
+#          reverse_proxy 127.0.0.1:8000
+#      }
+sudo systemctl enable --now broker-panel
+sudo systemctl reload caddy
+```
+
+Sin dominio, se puede abrir con un túnel SSH: `ssh -L 8000:127.0.0.1:8000 usuario@servidor` y después http://127.0.0.1:8000.
 
 ## Uso diario
 
