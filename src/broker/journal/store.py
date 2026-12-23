@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -356,6 +357,13 @@ class Journal:
             (day.isoformat(), close, position_id),
         )
 
+    def set_last_price(self, position_id: int, price: float, at: datetime) -> None:
+        """Guarda la última cotización vista, para que el panel la muestre."""
+        self._db.execute(
+            "UPDATE positions SET last_price = ?, last_price_at = ? WHERE id = ?",
+            (price, at.isoformat(), position_id),
+        )
+
     def apply_split(self, position: Position, factor: float) -> None:
         """Ajusta una posición tras un split. `factor` = precio nuevo / precio antiguo.
 
@@ -367,7 +375,8 @@ class Journal:
         with self.transaction():
             self._db.execute(
                 "UPDATE positions SET quantity = ?, entry_price = ?, stop = stop * ?, "
-                "target = target * ?, reference_close = reference_close * ? WHERE id = ?",
+                "target = target * ?, reference_close = reference_close * ?, last_price = NULL, "
+                "last_price_at = NULL WHERE id = ?",
                 (quantity, entry_price, factor, factor, factor, position.id),
             )
 
@@ -405,10 +414,17 @@ class Journal:
 
     def table(self, name: str) -> pd.DataFrame:
         """Tabla completa como DataFrame, para los informes."""
+        cursor = self._select_all(name)
+        columns = [column[0] for column in cursor.description]
+        return pd.DataFrame([tuple(row) for row in cursor], columns=columns)
+
+    def rows(self, name: str) -> list[dict[str, Any]]:
+        """Tabla completa como lista de diccionarios, para la API (los vacíos son None)."""
+        return [dict(row) for row in self._select_all(name)]
+
+    def _select_all(self, name: str) -> sqlite3.Cursor:
         known = {"decisions", "evaluations", "positions", "trades", "equity", "config_changes"}
         # El nombre de una tabla no se puede pasar como parámetro SQL: se valida aquí.
         if name not in known:
             raise ValueError(f"Tabla desconocida: {name}")
-        cursor = self._db.execute(f"SELECT * FROM {name}")
-        columns = [column[0] for column in cursor.description]
-        return pd.DataFrame([tuple(row) for row in cursor], columns=columns)
+        return self._db.execute(f"SELECT * FROM {name}")

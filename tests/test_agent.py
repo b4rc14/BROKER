@@ -310,3 +310,37 @@ def test_runner_stops_when_asked(world: World, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(runner, "tick", tick)
     runner.run_forever(stop_event)
     assert len(ticks) == 1
+
+
+def test_settings_change_while_running(world: World) -> None:
+    """Al desactivar la operativa se cancela lo pendiente, pero se siguen vigilando las ventas."""
+
+    def configure(trading: bool, paused: list[str]) -> None:
+        world.agent.configure(
+            risk=RiskManager(PROFILES["moderate"], 0.001),
+            strategies=[OneDayStrategy()],
+            paused=paused,
+            trading_enabled=trading,
+        )
+
+    configure(True, ["fake"])
+    world.close_day()
+    assert world.journal.decisions() == []  # en pausa no busca señales
+
+    configure(True, [])
+    world.close_day()
+    world.trade(OPENING, 100.0)
+    configure(False, ["fake"])
+    world.trade(OPENING + timedelta(minutes=5), 94.0)
+    assert list(world.journal.table("trades")["reason"]) == ["stop"]
+
+    other = World()
+    other.close_day()
+    other.agent.configure(
+        risk=RiskManager(PROFILES["moderate"], 0.001),
+        strategies=[OneDayStrategy()],
+        paused=[],
+        trading_enabled=False,
+    )
+    other.trade(OPENING, 100.0)
+    assert other.statuses()[0][0] == "cancelled"

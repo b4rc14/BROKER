@@ -95,6 +95,11 @@ MIGRATIONS: tuple[str, ...] = (
         value TEXT NOT NULL
     );
     """,
+    """
+    -- Última cotización vista durante la sesión, para que el panel valore la cartera.
+    ALTER TABLE positions ADD COLUMN last_price REAL;
+    ALTER TABLE positions ADD COLUMN last_price_at TEXT;
+    """,
 )
 
 

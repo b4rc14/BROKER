@@ -31,7 +31,15 @@ HELP = "Comandos: /parar (no comprar más), /reanudar, /estado"
 class Runner:
     """Ejecuta el agente. `tick` no espera ni mira el reloj, así que se puede testear."""
 
-    def __init__(self, agent: Agent, journal: Journal, notifier: Notifier) -> None:
+    def __init__(
+        self,
+        agent: Agent,
+        journal: Journal,
+        notifier: Notifier,
+        refresh_settings: Callable[[], None] = lambda: None,
+    ) -> None:
+        # Se llama en cada pasada para aplicar los cambios hechos desde el panel.
+        self._refresh_settings = refresh_settings
         self._agent = agent
         self._journal = journal
         self._notifier = notifier
@@ -47,6 +55,9 @@ class Runner:
 
     def tick(self, now: datetime) -> None:
         """Hace lo que toque en este momento."""
+        # Señal de vida: el panel la usa para saber si el agente está en marcha.
+        self._guard("latido", now, lambda: self._journal.set_state("heartbeat", now.isoformat()))
+        self._guard("ajustes", now, self._refresh_settings)
         # Los comandos van primero: el botón de parada tiene prioridad sobre las compras.
         self._guard("comandos", now, lambda: self._handle_commands(now))
 
@@ -101,11 +112,19 @@ class Runner:
             action()
         except Exception as exc:
             logger.exception("Error en la tarea «%s»", name)
+            self._remember_error(f"{name}: {type(exc).__name__}", now)
             last = self._last_error_notice.get(name)
             # Un error que se repite cada pocos segundos no debe llenar el móvil de avisos.
             if last is None or now - last >= ERROR_NOTICE_INTERVAL:
                 self._last_error_notice[name] = now
                 self._notifier.send(f"⚠️ Error en «{name}»: {type(exc).__name__}. Mira los logs.")
+
+    def _remember_error(self, text: str, now: datetime) -> None:
+        """Guarda el último error para el panel. Si es el diario lo que falla, no insiste."""
+        try:
+            self._journal.set_state("last_error", f"{now.isoformat()}|{text}")
+        except Exception:
+            logger.exception("No se ha podido guardar el error en el diario")
 
 
 def last_closed_session(now: datetime) -> date:

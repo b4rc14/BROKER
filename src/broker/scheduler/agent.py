@@ -9,7 +9,7 @@ Son los mismos momentos que usa el backtest: señal al cierre y compra en la ape
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
@@ -85,10 +85,26 @@ class Agent:
         self._strategies = {strategy.name: strategy for strategy in strategies}
         self._watchlist = list(watchlist)
         self._trading_enabled = trading_enabled
+        self._paused: frozenset[str] = frozenset()
         # Avisos y comprobaciones ya hechos hoy, para no repetirlos en cada ciclo.
         self._done_today: set[tuple[date, str]] = set()
         # Última cotización de cada activo, para valorar la cartera durante la sesión.
         self._last_quotes: dict[str, tuple[date, float]] = {}
+
+    def configure(
+        self,
+        *,
+        risk: RiskManager,
+        strategies: Sequence[Strategy],
+        paused: Collection[str],
+        trading_enabled: bool,
+    ) -> None:
+        """Cambia los ajustes en marcha. Una estrategia en pausa no busca compras nuevas, pero
+        sus posiciones abiertas se siguen vigilando."""
+        self._risk = risk
+        self._strategies = {strategy.name: strategy for strategy in strategies}
+        self._paused = frozenset(paused)
+        self._trading_enabled = trading_enabled
 
     # --- Durante la sesión ------------------------------------------------------------------
 
@@ -116,6 +132,7 @@ class Agent:
             )
             return
 
+        self._journal.set_last_price(position.id, price, now)
         if abs(price / position.reference_close - 1) > SUSPICIOUS_MOVE:
             # Se vuelve a buscar el split en cada ciclo. Si la caída era real, el cierre de hoy
             # pasará a ser la referencia y el stop saltará en la próxima sesión.
@@ -156,6 +173,10 @@ class Agent:
 
     def _try_buy(self, decision: Decision, now: datetime, day: date) -> None:
         """Ejecuta una compra pendiente, o la cancela explicando el motivo."""
+        # El ajuste ha podido cambiar desde que se tomó la decisión.
+        if not self._trading_enabled or decision.strategy in self._paused:
+            self._cancel(decision, "operativa desactivada o estrategia en pausa")
+            return
         expired = now > session_open(day) + ENTRY_WINDOW
         if decision.signal_date != previous_session(day) or expired:
             self._cancel(decision, "ha pasado el momento de compra")
@@ -221,6 +242,8 @@ class Agent:
         logger.info("Cierre del %s: %d de %d activos", day, len(frames), len(self._watchlist))
 
         for strategy in self._strategies.values():
+            if strategy.name in self._paused:
+                continue
             for signal in scan_latest(frames, strategy).itertuples():
                 self._decide(
                     strategy=strategy,
