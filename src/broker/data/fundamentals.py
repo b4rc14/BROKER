@@ -21,6 +21,8 @@ REVENUE = (
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueNet",
     "RevenuesNetOfInterestExpense",
+    "RegulatedAndUnregulatedOperatingRevenue",  # eléctricas
+    "FoodAndBeverageRevenue",  # restaurantes
     "SalesRevenueGoodsNet",
 )
 NET_INCOME = ("NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss")

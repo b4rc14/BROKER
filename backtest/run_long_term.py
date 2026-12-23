@@ -82,7 +82,6 @@ class Lab:
         self.closes = self._all_closes.reindex(self.members.index)
         opens = pd.DataFrame({t: data.prices[t]["open"] for t in self.data})
         self.opens = opens.reindex(self.members.index)
-        self.market = pd.DataFrame({t: item.closes for t, item in self.data.items()})
         self._cache: dict[tuple[pd.Timestamp, int], dict[str, Company]] = {}
 
     def companies(self, day: pd.Timestamp, params: FundamentalParams) -> dict[str, Company]:
@@ -101,13 +100,14 @@ class Lab:
             found = latest(item.history, day.date())
             if found is None or (day.date() - found.period_end).days > params.max_age_days:
                 continue
-            close = item.closes.get(day)
-            if close is None:
+            # El último conocido: Yahoo tarda a veces en publicar el cierre más reciente.
+            known = item.closes.loc[:day]
+            if known.empty:
                 continue
             shares = shares_today(found.shares, found.shares_filed, item.splits)
             result[ticker] = Company(
                 fundamentals=found,
-                market_value=shares * float(close),
+                market_value=shares * float(known.iloc[-1]),
                 price=float(prices[ticker]),
                 trend=float(trends[ticker]) if complete[ticker] else float("nan"),
             )
