@@ -127,22 +127,33 @@ export interface ChartEvent {
   quantity: number;
 }
 
+export interface Levels {
+  stop: number;
+  target: number;
+}
+
 /** Precio de una acción, en línea o en velas, con las compras, las ventas y los niveles de venta. */
 export function StockChart(props: {
   ticker: string;
   prices: PriceBar[];
   events: ChartEvent[];
   position: Position | null;
+  /** Stop y objetivo que se dibujan: los guardados o los que se están eligiendo. */
+  levels: Levels | null;
+  onMove: (name: keyof Levels, price: number) => void;
   candles: boolean;
 }) {
   const { prices, events, position, candles } = props;
   const { ref, width } = useWidth();
   const height = 340;
-  const levels: [name: string, className: string, price: number][] = position
-    ? [["Objetivo", "target", position.target], ["Entrada", "entry", position.entry_price], ["Stop", "stop", position.stop]]
-    : [];
+  const levels: [name: string, className: "target" | "entry" | "stop", price: number][] =
+    position && props.levels
+      ? [["Objetivo", "target", props.levels.target], ["Entrada", "entry", position.entry_price], ["Stop", "stop", props.levels.stop]]
+      : [];
   const seen = prices.flatMap((bar) => (candles ? [bar.low, bar.high] : [bar.close]));
-  const values = [...seen, ...levels.map(([, , price]) => price)];
+  // También cuentan los niveles guardados: así la escala no se mueve mientras se arrastra.
+  const saved = position ? [position.stop, position.target] : [];
+  const values = [...seen, ...saved, ...levels.map(([, , price]) => price)].filter(Number.isFinite);
   const steps = ticks(Math.min(...values), Math.max(...values), 5);
   const low = steps[0] ?? 0;
   const high = steps.at(-1) ?? 1;
@@ -154,6 +165,23 @@ export function StockChart(props: {
   const { active, handlers } = useCursor(prices.length, right);
   const thick = Math.max(1, Math.min(12, ((right - MARGIN.left) / prices.length) * 0.65));
   const bar = active === null ? undefined : prices[active];
+
+  /** Altura del rótulo de un nivel. Si está muy cerca de la entrada, se aparta para no pisarla. */
+  function labelY(price: number) {
+    const entry = y(position?.entry_price ?? price);
+    const gap = y(price) - entry;
+    if (gap === 0 || Math.abs(gap) >= 14) return y(price) + 4;
+    return entry + Math.sign(gap) * 14 + 4;
+  }
+  /** Mueve el nivel hasta la altura del puntero, redondeado a céntimos. */
+  function drag(event: PointerEvent<SVGLineElement>, name: keyof Levels) {
+    event.stopPropagation(); // sin esto se movería también el cursor del gráfico
+    const box = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+    if (!box || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const share = (event.clientY - box.top - MARGIN.top) / (height - MARGIN.top - MARGIN.bottom);
+    const price = high - Math.min(1, Math.max(0, share)) * (high - low);
+    props.onMove(name, Math.round(price * 100) / 100);
+  }
 
   return (
     <div className="chart" ref={ref}>
@@ -185,10 +213,10 @@ export function StockChart(props: {
               {dayShort(prices[index]?.day ?? "")}
             </text>
           ))}
-          {levels.map(([name, className, price]) => (
+          {levels.filter(([, , price]) => Number.isFinite(price)).map(([name, className, price]) => (
             <g key={name}>
               <line className={`level ${className}`} x1={MARGIN.left} x2={right} y1={y(price)} y2={y(price)} />
-              <text className="axis" x={right + 8} y={y(price) + 4}>{name}</text>
+              <text className="axis" x={right + 8} y={labelY(price)}>{name}</text>
             </g>
           ))}
           {candles ? (
@@ -224,8 +252,27 @@ export function StockChart(props: {
               />
             );
           })}
+          {/* Franjas invisibles, más anchas que la línea, para poder agarrarla. La entrada no se mueve. */}
+          {levels.map(
+            ([name, key, price]) =>
+              key !== "entry" &&
+              Number.isFinite(price) && (
+                <line
+                  key={name}
+                  className="handle"
+                  x1={MARGIN.left}
+                  x2={width}
+                  y1={y(price)}
+                  y2={y(price)}
+                  // Sin esto, al agarrar la línea el gráfico se queda seleccionado con un recuadro.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+                  onPointerMove={(event) => drag(event, key)}
+                />
+              ),
+          )}
           {bar && active !== null && (
-            <g>
+            <g pointerEvents="none">
               <line className="crosshair" x1={x(active)} x2={x(active)} y1={MARGIN.top} y2={height - MARGIN.bottom} />
               {!candles && <circle className="dot account" cx={x(active)} cy={y(bar.close)} r={5} />}
             </g>

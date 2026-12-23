@@ -1,6 +1,6 @@
-import { useState } from "react";
-import type { Stock } from "../api";
-import { StockChart, type ChartEvent } from "../charts";
+import { useState, type FormEvent } from "react";
+import { api, type Position, type Stock } from "../api";
+import { StockChart, type ChartEvent, type Levels } from "../charts";
 import { count, day, money, moment, signedMoney, signedPercent } from "../format";
 import { Delta, Empty, Panel, Segmented, stockLink, Table } from "../ui";
 import { DecisionRow } from "./Decisions";
@@ -27,8 +27,80 @@ function events({ position, trades }: Stock): ChartEvent[] {
   return list;
 }
 
+/** Formulario para cambiar el stop y el objetivo. Las líneas del gráfico se mueven a la vez. */
+function LevelsForm(props: {
+  position: Position;
+  lowestStop: number;
+  draft: Levels | null;
+  setDraft: (draft: Levels | null) => void;
+  reload: () => Promise<void>;
+}) {
+  const { position, draft, setDraft } = props;
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const levels = draft ?? position;
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await api(`positions/${position.id}/levels`, "PUT", { stop: levels.stop, target: levels.target });
+      await props.reload();
+      setDraft(null);
+      setMessage({ ok: true, text: "Guardado. El agente venderá en estos precios." });
+    } catch (cause) {
+      setMessage({ ok: false, text: cause instanceof Error ? cause.message : "No se ha podido guardar." });
+    } finally {
+      setSaving(false);
+    }
+  }
+  const field = (name: keyof Levels, title: string) => {
+    const result = (levels[name] - position.entry_price) * position.quantity;
+    return (
+      <label>
+        <strong>{title}</strong>
+        <span className="field">
+          <input
+            type="number"
+            required
+            step={0.01}
+            min={0.01}
+            // Vacío mientras se borra para escribir otro número.
+            value={Number.isNaN(levels[name]) ? "" : Math.round(levels[name] * 100) / 100}
+            onChange={(event) => {
+              setDraft({ stop: levels.stop, target: levels.target, [name]: event.target.valueAsNumber });
+              setMessage(null);
+            }}
+          />
+          $
+        </span>
+        <small>{Number.isNaN(result) ? "—" : <>Resultado aproximado: {signedMoney(result)}</>}</small>
+      </label>
+    );
+  };
+
+  return (
+    <form className="levels" onSubmit={(event) => void save(event)}>
+      {field("stop", "Vender si baja a (stop)")}
+      {field("target", "Vender si sube a (objetivo)")}
+      <div className="levels-actions">
+        <button type="submit" className="primary" disabled={!draft || saving}>{saving ? "Guardando…" : "Guardar"}</button>
+        {draft && <button type="button" onClick={() => { setDraft(null); setMessage(null); }}>Deshacer</button>}
+      </div>
+      <p role="status" className={message && !message.ok ? "down" : "note"}>
+        {/* Al volver a arrastrar una línea, el aviso de guardado ya no vale. */}
+        {message && !(message.ok && draft)
+          ? message.text
+          : `Escribe el precio o arrastra las líneas del gráfico. Tu perfil de riesgo permite bajar el stop hasta ${money(props.lowestStop)}.`}
+      </p>
+    </form>
+  );
+}
+
 /** Ficha de una acción: gráfico, posición abierta, operaciones y decisiones. */
-export function StockView({ data }: { data: Stock }) {
+export function StockView({ data, reload }: { data: Stock; reload: () => Promise<void> }) {
+  // Stop y objetivo elegidos pero sin guardar; null si no se han tocado.
+  const [draft, setDraft] = useState<Levels | null>(null);
   const [range, setRange] = useState<(typeof ranges)[number][0]>("130");
   const [style, setStyle] = useState<(typeof styles)[number][0]>("line");
   const { position, trades, decisions } = data;
@@ -121,9 +193,22 @@ export function StockView({ data }: { data: Stock }) {
       >
         {prices.length > 1 ? (
           // La clave reinicia el cursor al cambiar de periodo.
-          <StockChart key={range} ticker={data.ticker} prices={prices} events={events(data)} position={position} candles={style === "candles"} />
+          <StockChart
+            key={range}
+            ticker={data.ticker}
+            prices={prices}
+            events={events(data)}
+            position={position}
+            levels={draft ?? position}
+            onMove={(name, price) => position && setDraft({ stop: position.stop, target: position.target, ...draft, [name]: price })}
+            candles={style === "candles"}
+          />
         ) : (
           <Empty>Todavía no hay precios guardados de esta acción. Los guarda el agente al cierre de la bolsa.</Empty>
+        )}
+        {position && data.lowest_stop !== null && (
+          // La clave descarta lo que estuviera a medias si la posición cambia.
+          <LevelsForm key={position.id} position={position} lowestStop={data.lowest_stop} draft={draft} setDraft={setDraft} reload={reload} />
         )}
       </Panel>
 

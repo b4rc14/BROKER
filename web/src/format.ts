@@ -76,4 +76,9 @@ const names: Record<string, string> = {
   False: "No",
 };
 /** Nombre en español de un identificador interno. Si no lo conoce, lo deja como está. */
-export const label = (name: string) => names[name.replace(/^breakout\./, "")] ?? name;
+export const label = (name: string) => {
+  // «stop:META:12» es el stop puesto a mano en una posición de META.
+  const [level, ticker] = name.split(":");
+  if (ticker) return `${level === "stop" ? "Stop" : "Objetivo"} de ${ticker}`;
+  return names[name.replace(/^breakout\./, "")] ?? name;
+};

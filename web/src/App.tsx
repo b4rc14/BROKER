@@ -102,7 +102,7 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
         {!tab && (
           // La clave hace que cada acción empiece de cero, sin enseñar los datos de la anterior.
           <Loader<Stock> key={ticker} path={`stocks/${encodeURIComponent(ticker)}`} onExpired={onExpired}>
-            {(data) => <StockView data={data} />}
+            {(data, reload) => <StockView data={data} reload={reload} />}
           </Loader>
         )}
         {tab === "resumen" && <HomeTab overview={overview.data} onExpired={onExpired} />}

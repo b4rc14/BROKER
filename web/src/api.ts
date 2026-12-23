@@ -123,6 +123,8 @@ export interface Stock {
   tickers: string[];
   prices: PriceBar[];
   position: Position | null;
+  /** Stop más bajo que permite el perfil de riesgo. */
+  lowest_stop: number | null;
   trades: Trade[];
   decisions: Decision[];
 }
