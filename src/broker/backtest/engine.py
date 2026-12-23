@@ -1,7 +1,10 @@
 """Motor de backtesting: simula una estrategia sobre varios activos con un capital común."""
 
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from broker.capital.sizing import shares_to_buy
@@ -55,72 +58,142 @@ def position_size(
 
 
 def run_backtest(
-    prices: dict[str, pd.DataFrame],
+    prices: Mapping[str, pd.DataFrame],
     strategy: Strategy,
     config: BacktestConfig | None = None,
+    eligible: Mapping[str, pd.Series] | None = None,
 ) -> BacktestResult:
-    """Recorre los días en orden. Las señales de un cierre se compran en la apertura siguiente."""
+    """Recorre los días en orden. Las señales de un cierre se compran en la apertura siguiente.
+
+    `eligible` indica, por activo y día, si se puede comprar (p. ej. si ese día estaba en el
+    S&P 500). Sin él se puede comprar siempre. No afecta a las ventas.
+    Si hay más señales que huecos en la cartera, se compran en el orden de `prices`.
+    """
     config = config or BacktestConfig()
-    signals = {ticker: strategy.signals(frame) for ticker, frame in prices.items()}
-    dates = sorted(set().union(*(frame.index for frame in prices.values())))
+    tickers = list(prices)
+    dates = pd.DatetimeIndex(sorted(set().union(*(frame.index for frame in prices.values()))))
+    market = _Market.build(prices, strategy, dates, eligible)
+
     cash = config.initial_capital
     last_equity = config.initial_capital
-    positions: dict[str, _Position] = {}
-    pending: list[tuple[str, float, float]] = []
+    positions: dict[int, _Position] = {}  # por número de columna en `market`
+    pending: list[int] = []
     trades: list[dict[str, object]] = []
-    equity: dict[pd.Timestamp, float] = {}
-    for day in dates:
+    equity: list[float] = []
+    for row, day in enumerate(dates):
         # 1) Compras pendientes de la señal de ayer, a la apertura de hoy.
-        for ticker, stop, target in pending:
-            bars = prices[ticker]
-            if day not in bars.index or ticker in positions:
+        for column in pending:
+            if math.isnan(market.close[row, column]):
                 continue
             if len(positions) >= config.max_positions:
                 break
-            price = _value(bars, day, "open") * (1 + config.slippage_rate)
+            stop, target = market.stop[row - 1, column], market.target[row - 1, column]
+            price = float(market.open[row, column]) * (1 + config.slippage_rate)
             shares = position_size(last_equity, price, stop, cash, config)
             if shares == 0:
                 continue
             cash -= shares * price * (1 + config.commission_rate)
-            positions[ticker] = _Position(ticker, day, price, shares, stop, target)
-        pending = []
+            positions[column] = _Position(tickers[column], day, price, shares, stop, target)
         # 2) Salidas de las posiciones abiertas.
-        for ticker in list(positions):
-            bars = prices[ticker]
-            if day not in bars.index:
+        for column in list(positions):
+            position = positions[column]
+            exit_: tuple[float, str] | None
+            if row > market.last_row[column]:
+                # Ha dejado de cotizar (compra de la empresa, quiebra…): se liquida al último
+                # precio. Si no, el dinero se quedaría bloqueado hasta el final.
+                exit_ = float(market.last_close[row, column]), "delisted"
+            elif math.isnan(market.close[row, column]):
                 continue
-            position = positions[ticker]
-            position.days_held += 1
-            exit_ = _exit(position, bars.loc[day], strategy.max_holding_days)
+            else:
+                position.days_held += 1
+                bar = (
+                    float(market.open[row, column]),
+                    float(market.high[row, column]),
+                    float(market.low[row, column]),
+                    float(market.close[row, column]),
+                )
+                exit_ = _exit(position, bar, strategy.max_holding_days)
             if exit_ is None:
                 continue
             exit_price, reason = exit_
             exit_price *= 1 - config.slippage_rate
             cash += position.shares * exit_price * (1 - config.commission_rate)
             trades.append(_trade_record(position, day, exit_price, reason, config))
-            del positions[ticker]
+            del positions[column]
         # 3) Señales al cierre de hoy: se comprarán mañana.
-        for ticker, frame in signals.items():
-            if day in frame.index and ticker not in positions and _value(frame, day, "entry"):
-                pending.append((ticker, _value(frame, day, "stop"), _value(frame, day, "target")))
+        signalled = np.flatnonzero(market.entry[row])
+        pending = [int(column) for column in signalled if int(column) not in positions]
         # 4) Valor de la cartera al cierre.
         invested = sum(
-            position.shares * float(prices[ticker]["close"].loc[:day].iloc[-1])
-            for ticker, position in positions.items()
+            position.shares * float(market.last_close[row, column])
+            for column, position in positions.items()
         )
         last_equity = cash + invested
-        equity[day] = last_equity
-    return BacktestResult(trades=pd.DataFrame(trades), equity=pd.Series(equity, name="equity"))
+        equity.append(last_equity)
+    return BacktestResult(
+        trades=pd.DataFrame(trades), equity=pd.Series(equity, index=dates, name="equity")
+    )
 
 
-def _value(frame: pd.DataFrame, day: pd.Timestamp, column: str) -> float:
-    """Valor numérico de la celda (día, columna)."""
-    return float(frame[column].loc[day])
+@dataclass(frozen=True)
+class _Market:
+    """Precios y señales en matrices (una fila por día y una columna por activo).
+
+    Leer una celda de una matriz de numpy es mucho más rápido que buscarla en un DataFrame, y
+    con cientos de activos la diferencia es de minutos.
+    """
+
+    open: np.ndarray
+    high: np.ndarray
+    low: np.ndarray
+    close: np.ndarray  # NaN los días sin cotización
+    last_close: np.ndarray  # último cierre conocido cada día
+    last_row: list[int]  # última fila en la que cotiza cada activo
+    entry: np.ndarray
+    stop: np.ndarray
+    target: np.ndarray
+
+    @classmethod
+    def build(
+        cls,
+        prices: Mapping[str, pd.DataFrame],
+        strategy: Strategy,
+        dates: pd.DatetimeIndex,
+        eligible: Mapping[str, pd.Series] | None,
+    ) -> "_Market":
+        signals = {ticker: strategy.signals(frame) for ticker, frame in prices.items()}
+
+        def matrix(frames: Mapping[str, pd.DataFrame], column: str) -> np.ndarray:
+            return np.column_stack(
+                [frame[column].reindex(dates).to_numpy(dtype=float) for frame in frames.values()]
+            )
+
+        close = matrix(prices, "close")
+        entry = matrix(signals, "entry") == 1  # los días sin datos (NaN) no son señal
+        if eligible is not None:
+            allowed = [
+                eligible[ticker].reindex(dates, fill_value=False).to_numpy(dtype=bool)
+                for ticker in prices
+            ]
+            entry &= np.column_stack(allowed)
+        return cls(
+            open=matrix(prices, "open"),
+            high=matrix(prices, "high"),
+            low=matrix(prices, "low"),
+            close=close,
+            last_close=pd.DataFrame(close).ffill().to_numpy(),
+            last_row=[int(np.flatnonzero(~np.isnan(column))[-1]) for column in close.T],
+            entry=entry,
+            stop=matrix(signals, "stop"),
+            target=matrix(signals, "target"),
+        )
 
 
-def _exit(position: _Position, bar: pd.Series, max_holding_days: int) -> tuple[float, str] | None:
+def _exit(
+    position: _Position, bar: tuple[float, float, float, float], max_holding_days: int
+) -> tuple[float, str] | None:
     """Precio y motivo de salida del día, o None si la posición sigue abierta."""
-    open_, high, low, close = (float(bar[column]) for column in ("open", "high", "low", "close"))
+    open_, high, low, close = bar
     if low <= position.stop:
         return min(open_, position.stop), "stop"
     if high >= position.target:

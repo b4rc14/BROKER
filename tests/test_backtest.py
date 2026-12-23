@@ -100,3 +100,24 @@ def test_summarize_compares_with_benchmark() -> None:
     assert summary["trades"] == 1
     assert summary["win_rate_pct"] == 100
     assert summary["benchmark_total_return_pct"] == pytest.approx(9.0)
+
+
+def test_only_eligible_days_can_be_bought() -> None:
+    prices = _prices([(100, 101, 99, 100)] * 9)
+    never = pd.Series(False, index=prices.index)
+    result = run_backtest({"AAA": prices}, FakeStrategy(), NO_COSTS, {"AAA": never})
+    assert result.trades.empty
+    assert result.equity.iloc[-1] == 10_000.0
+
+
+def test_delisted_asset_is_sold_at_its_last_price() -> None:
+    delisted = _prices([(100, 101, 99, 100)] * 3 + [(100, 101, 97, 98)])
+    other = _prices([(50, 51, 49, 50)] * 8)
+    never = pd.Series(False, index=other.index)
+    always = pd.Series(True, index=other.index)
+    result = run_backtest(
+        {"AAA": delisted, "BBB": other}, FakeStrategy(), NO_COSTS, {"AAA": always, "BBB": never}
+    )
+    trade = result.trades.iloc[0]
+    assert (trade["reason"], trade["exit_price"]) == ("delisted", 98)
+    assert trade["exit_date"] == other.index[4]
