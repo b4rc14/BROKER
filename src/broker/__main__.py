@@ -24,6 +24,7 @@ from broker.data.cache import CachedPriceSource
 from broker.data.events import YahooEventSource
 from broker.data.market_value import MarketCloseSource
 from broker.data.quotes import YahooQuoteSource
+from broker.data.sectors import load_sectors
 from broker.data.sources.sec import SecFactsSource
 from broker.data.sources.yahoo import YahooPriceSource
 from broker.data.universe import load_index_history
@@ -95,6 +96,7 @@ def build_agent(config: Config, journal: Journal, notifier: Notifier) -> Agent:
         trading_enabled=config.trading_enabled,
         long_term=IndexReviewSource(
             members=index_members,
+            sectors=lambda: load_sectors(UNIVERSE_DIR),
             prices=prices,
             facts=SecFactsSource(FACTS_DIR, max_age=timedelta(days=1)),
             closes=MarketCloseSource(CLOSES_DIR),

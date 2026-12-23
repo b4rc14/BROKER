@@ -4,6 +4,7 @@ No cumple la interfaz `Strategy`: en vez de buscar señales en los precios de ca
 cartera entera cada cierto tiempo, a partir de los resultados publicados.
 """
 
+from collections import Counter
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
@@ -17,6 +18,8 @@ class FundamentalParams:
     """Reglas fijadas ANTES de ver ningún resultado, con valores redondos y sin optimizar."""
 
     positions: int = 20
+    # Añadido después del primer backtest para repartir el riesgo, no para ganar más.
+    max_per_sector: int = 5
     review_days: int = 21  # se revisa una vez al mes
     trend_window: int = 200  # sesiones de la media que marca la tendencia de fondo
     max_buy_pe: float = 40.0  # PER máximo para comprar...
@@ -36,6 +39,7 @@ class Company:
     market_value: float
     price: float
     trend: float  # media de `trend_window` sesiones (NaN si aún no hay suficientes)
+    sector: str = ""  # vacío si no se conoce
 
     @property
     def earnings_yield(self) -> float:
@@ -136,6 +140,9 @@ def choose_portfolio(
 
     `companies` solo incluye las que se pueden tener ese día y con resultados recientes. Una
     posición que no esté ahí se vende: ya no se puede comprobar su tesis.
+
+    El límite por sector solo frena compras: no obliga a vender lo que sigue cumpliendo. Las
+    empresas sin sector conocido no cuentan para él.
     """
     kept = [
         ticker
@@ -147,4 +154,14 @@ def choose_portfolio(
         for ticker, company in companies.items()
         if ticker not in kept and buy_rejection(company, params) is None
     }
-    return kept + rank(candidates)[: max(0, params.positions - len(kept))]
+    chosen = list(kept)
+    sectors = Counter(companies[ticker].sector for ticker in kept)
+    for ticker in rank(candidates):
+        if len(chosen) >= params.positions:
+            break
+        sector = companies[ticker].sector
+        if sector and sectors[sector] >= params.max_per_sector:
+            continue
+        sectors[sector] += 1
+        chosen.append(ticker)
+    return chosen

@@ -1,9 +1,9 @@
 """Datos para la revisión mensual de la cartera de largo plazo, con lo que se sabe hoy."""
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Protocol
 
@@ -45,12 +45,14 @@ class IndexReviewSource:
         self,
         *,
         members: Callable[[date], Collection[str]],
+        sectors: Callable[[], Mapping[str, str]],
         prices: PriceSource,
         facts: SecFactsSource,
         closes: MarketCloseSource,
         params: FundamentalParams,
     ) -> None:
         self._members = members
+        self._sectors = sectors
         self._prices = prices
         self._facts = facts
         self._closes = closes
@@ -59,6 +61,7 @@ class IndexReviewSource:
     def load(self, day: date, held: Collection[str]) -> ReviewData:
         """Tarda unos minutos: descarga los datos de unas 500 empresas."""
         tickers = sorted(self._members(day))
+        sectors = self._sectors()
         companies: dict[str, Company] = {}
         failed: set[str] = set()
         with ThreadPoolExecutor(max_workers=5) as pool:
@@ -69,7 +72,7 @@ class IndexReviewSource:
                     logger.info("Largo plazo: sin datos de %s: %s", ticker, result)
                     failed.add(ticker)
                 elif result is not None:
-                    companies[ticker] = result
+                    companies[ticker] = replace(result, sector=sectors.get(ticker, ""))
         if len(companies) < len(tickers) * MIN_COVERAGE or not companies:
             raise DataSourceError(
                 f"Solo hay datos de {len(companies)} de {len(tickers)} empresas del índice."
