@@ -14,6 +14,24 @@ El agente repite dos ciclos (`scheduler/agent.py`). El bucle de `scheduler/runne
 
 Son los mismos momentos que usa el backtest: señal al cierre y compra en la apertura siguiente. Si el agente comprara en otro momento, el backtest no diría nada sobre él.
 
+## Corto y largo plazo
+
+El capital tiene dos partes y cada una compra solo con su dinero. Por defecto, **largo plazo tiene el 0 %**, porque en el backtest no demostró ninguna ventaja.
+
+**Cambiar el reparto** (`capital/allocation.py` hace los cálculos y `scheduler/agent.py` los ejecuta):
+
+1. Se calcula cuánto hay que mover con el capital de ese momento. Esa cantidad ya no cambia.
+2. El efectivo libre pasa enseguida. Durante el plazo (14 días por defecto) pasa también el dinero de lo que se vaya vendiendo, y la parte que cede no compra nada.
+3. Al acabar el plazo se vende lo que falte, empezando por lo que peor puntúa hoy, con ventas parciales si hace falta. Quedan en el diario como «cambio de reparto».
+4. Después, cada parte se queda con lo que gane o pierda. Otro porcentaje a mitad de camino cancela la transición y calcula una nueva.
+
+**Revisión de largo plazo** (cada 21 sesiones, tras el cierre): mira las empresas del S&P 500, decide las ventas y compras del día siguiente y tarda unos minutos, porque descarga los datos de unas 500 empresas. Si una descarga falla, esa posición se mantiene; si fallan muchas, la revisión se repite al día siguiente.
+
+- **Stop al 35 %**: es una red de seguridad que **no está en el backtest**.
+- **Objetivo**: el precio al que el PER llegaría a 60. Sube si mejoran los resultados, salvo que lo hayas puesto tú.
+- **Límites**: 20 posiciones del 5 % de su parte como máximo. La exposición y las pérdidas que frenan las compras son las del perfil elegido.
+- Una acción no puede estar en las dos partes a la vez. Las órdenes a mano usan el dinero de corto plazo.
+
 ## Camino de una compra
 
 ```
@@ -72,7 +90,7 @@ Se abre en http://127.0.0.1:8000. Para el panel real hay que poner `PANEL_PASSWO
 - **Órdenes de compra a mano.** En la ficha de una acción que no esté en cartera se puede pedir «compra 3 si baja a 650 $», con su stop y su objetivo. El agente la mira cada 5 minutos con la bolsa abierta y espera hasta que se cumpla o se cancele. Pasa por el gestor de riesgo al crearla y otra vez al comprar; con las compras paradas o sin hueco, sigue esperando. Se cancela sola si hay un split o si el precio cae de golpe por debajo del stop. No tiene plazo máximo de venta y se guarda como estrategia «Orden tuya», aparte de los resultados del agente.
 - **Los ajustes guardados en el panel mandan sobre los del `.env`.** El agente los aplica en su siguiente pasada (10 segundos) y quedan en el historial.
 - **La demostración** hace pasar al agente real por los últimos meses con precios reales, en `data/demo.db`. No incluye noticias. Con `--reset` se vuelve a crear.
-- **Falta el reparto del capital** entre estrategias: llegará con la estrategia de largo plazo (v2).
+- **Reparto del capital.** En Ajustes se elige qué parte va a cada estrategia y se ve cuánto dinero se moverá. En Cartera está el capital de cada parte.
 
 Cómo está hecho: `src/broker/api/` (FastAPI) y `web/` (React + TypeScript, sin librerías de gráficas).
 
@@ -157,5 +175,8 @@ Todos los resultados son antes de impuestos, que penalizan más a las estrategia
 - **Noticias**: solo titulares de Yahoo y una lista de palabras de alerta. Faltan las presentaciones oficiales (SEC 8-K).
 - **Ventas**: stop, objetivo y plazo máximo. Faltan el *trailing stop* y el deterioro técnico; habría que probarlos antes en el backtest.
 - **Vigilancia cada 5 minutos**: entre dos miradas, el precio puede atravesar el stop y la venta se hace al precio que haya.
-- **Ventas parciales**: el diario las admite, pero la v1 siempre cierra la posición entera.
+- **Ventas parciales**: solo en los cambios de reparto; el resto de ventas cierran la posición entera.
+- **Largo plazo con poco dinero**: se compran acciones enteras, así que las que cuesten más del 5 % de su parte se descartan.
+- **Lista del S&P 500 fija**: sale de una versión concreta de los datos. Para incluir los cambios del índice hay que actualizar `DATA_VERSION` en `data/universe.py`.
+- **Revisión mensual**: no se adelanta cuando una empresa presenta resultados.
 - **Cuenta en dólares**: los euros se calculan al vender con el cambio de cada día.
