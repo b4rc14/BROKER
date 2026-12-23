@@ -83,6 +83,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run python backtest/run_historical.py` | Backtest sin sesgo (añade `momentum` para probar esa estrategia), con las empresas que había en el S&P 500 en cada momento |
 | `uv run python backtest/run_momentum.py` | Backtest de la rotación por momentum (experimento) |
 | `uv run python backtest/run_long_term.py` | Backtest de la estrategia de largo plazo |
+| `uv run python backtest/run_cash_fund.py` | Dinero parado en efectivo, en el S&P 500 o en renta fija (añade `momentum` para esa estrategia) |
 | `uv run python backtest/run_failure_study.py` | En qué condiciones ganan y pierden las señales (añade `momentum` para esa estrategia) |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
 
@@ -192,6 +193,32 @@ Se comparó el tercio alto con el bajo de nueve condiciones: tendencia y volatil
 - **El problema no son solo las comisiones**: cuestan alrededor de un 0,3 % por operación y, aun sin ellas, las dos quedan por debajo del índice.
 - **Límite del estudio**: solo puede ver diferencias grandes. En las condiciones de mercado, una mejora de menos de un punto y medio por operación pasaría desapercibida. Tampoco mira combinaciones de condiciones.
 - El filtro habitual (no comprar con el S&P 500 bajo su media de 200) no se ha probado como tal; aquí solo se ha comparado por tercios la distancia a esa media.
+
+### Invertir el dinero parado
+
+**El agente todavía no hace esto: es solo una prueba.** Se deja un 10 % en efectivo y el resto del dinero que no está en acciones va a un fondo. Si una compra lo necesita, se vende la parte justa. Se probó también pasar a renta fija, o no comprar acciones, cuando el S&P 500 cierra el mes bajo su media de 200 sesiones. Reglas y criterio, en `backtest/run_cash_fund.py`, subidos antes de ejecutarlo.
+
+Rentabilidad anual y peor caída (media de 6 órdenes de compra al azar, con comisiones):
+
+| | Ruptura 2015-22 | Ruptura 2023-26 | Momentum 2015-22 | Momentum 2023-26 |
+|---|---|---|---|---|
+| Efectivo parado | −0,7 % / −31 % | 7,7 % / −19 % | 1,7 % / −21 % | 3,0 % / −16 % |
+| **Fondo S&P 500 siempre** | 0,2 % / −35 % | 8,9 % / −20 % | 4,0 % / −30 % | 7,9 % / −19 % |
+| S&P 500, y letras en mercado bajista | −0,9 % / −32 % | 7,2 % / −20 % | 1,4 % / −25 % | 3,7 % / −20 % |
+| S&P 500, y bonos a 7-10 años en bajista | −0,8 % / −32 % | 6,9 % / −20 % | 1,9 % / −26 % | 3,8 % / −21 % |
+| Efectivo, sin comprar en bajista | −1,2 % / −33 % | 1,4 % / −18 % | 0,2 % / −22 % | 2,4 % / −14 % |
+| Solo el fondo S&P 500, sin acciones | 9,2 % / −31 % | 17,5 % / −17 % | 9,2 % / −31 % | 17,5 % / −17 % |
+| Solo el fondo, con letras en bajista | 3,8 % / −21 % | 9,6 % / −11 % | 3,8 % / −21 % | 9,6 % / −11 % |
+| S&P 500 (SPY) | 10,1 % / −34 % | 19,3 % / −19 % | 10,1 % / −34 % | 19,3 % / −19 % |
+
+La decisión se tomó con 2015-2022; 2023-2026 se miró una sola vez, después.
+
+- **Fondo S&P 500**: cumple el criterio con momentum. Con ruptura no, porque empeora la primera mitad de 2015-2022, aunque gana más en los dos periodos completos. A cambio, las caídas son algo mayores.
+- **Renta fija en mercado bajista**: no cumple. Con el fondo solo, las caídas son claramente menores, pero cuesta más de la mitad de la rentabilidad: la señal llega tarde, se vende después de la caída y se vuelve a comprar después de la subida.
+- **No comprar acciones en mercado bajista**: no cumple.
+- **Lo que más pesa son las acciones elegidas**: ocupan entre el 59 % y el 82 % del dinero, así que el fondo solo actúa sobre el resto. Cuanto más dinero mueven las estrategias de corto plazo, más se aleja el resultado del índice.
+
+No se ha simulado el tiempo que tarda en estar disponible el dinero de una venta, ni los impuestos de vender el fondo con ganancias.
 
 ### Estrategia de largo plazo (v2)
 
