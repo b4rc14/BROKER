@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from broker.backtest.cash_fund import CashFund, FundAccount
 from broker.capital.sizing import shares_to_buy
 from broker.strategies.base import Strategy
 
@@ -39,6 +40,7 @@ class BacktestResult:
 
     trades: pd.DataFrame
     equity: pd.Series
+    stocks_pct: pd.Series  # parte del capital en acciones al cierre de cada día
 
 
 def position_size(
@@ -62,11 +64,13 @@ def run_backtest(
     strategy: Strategy,
     config: BacktestConfig | None = None,
     eligible: Mapping[str, pd.Series] | None = None,
+    cash_fund: CashFund | None = None,
 ) -> BacktestResult:
     """Recorre los días en orden. Las señales de un cierre se compran en la apertura siguiente.
 
     `eligible` indica, por activo y día, si se puede comprar (p. ej. si ese día estaba en el
     S&P 500). Sin él se puede comprar siempre. No afecta a las ventas.
+    `cash_fund` invierte en un fondo el dinero que no está en acciones.
     Si hay más señales que huecos en la cartera, se compran en el orden de `prices`.
     """
     config = config or BacktestConfig()
@@ -80,8 +84,14 @@ def run_backtest(
     pending: list[int] = []
     trades: list[dict[str, object]] = []
     equity: list[float] = []
+    stocks: list[float] = []
+    fund = None
+    if cash_fund is not None:
+        fund = FundAccount(cash_fund, dates, config.commission_rate + config.slippage_rate)
     for row, day in enumerate(dates):
         # 1) Compras pendientes de la señal de ayer, a la apertura de hoy.
+        # El dinero del fondo cuenta como disponible: se vende lo que haga falta.
+        redeemable = fund.available(row) if fund else 0.0
         for column in pending:
             if math.isnan(market.close[row, column]):
                 continue
@@ -89,11 +99,13 @@ def run_backtest(
                 break
             stop, target = market.stop[row - 1, column], market.target[row - 1, column]
             price = float(market.open[row, column]) * (1 + config.slippage_rate)
-            shares = position_size(last_equity, price, stop, cash, config)
+            shares = position_size(last_equity, price, stop, cash + redeemable, config)
             if shares == 0:
                 continue
             cash -= shares * price * (1 + config.commission_rate)
             positions[column] = _Position(tickers[column], day, price, shares, stop, target)
+        if fund:
+            cash = fund.rebalance(row, cash, last_equity)
         # 2) Salidas de las posiciones abiertas.
         for column in list(positions):
             position = positions[column]
@@ -128,10 +140,13 @@ def run_backtest(
             position.shares * float(market.last_close[row, column])
             for column, position in positions.items()
         )
-        last_equity = cash + invested
+        last_equity = cash + invested + (fund.value(row) if fund else 0.0)
         equity.append(last_equity)
+        stocks.append(invested / last_equity * 100)
     return BacktestResult(
-        trades=pd.DataFrame(trades), equity=pd.Series(equity, index=dates, name="equity")
+        trades=pd.DataFrame(trades),
+        equity=pd.Series(equity, index=dates, name="equity"),
+        stocks_pct=pd.Series(stocks, index=dates, name="stocks_pct"),
     )
 
 
