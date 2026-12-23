@@ -42,6 +42,7 @@ class AccountSnapshot:
     previous_week_equity: float | None = None
     buys_today: int = 0
     stopped: bool = False  # botón de parada pulsado
+    fund: float = 0.0  # valor de lo que hay en el fondo del S&P 500
 
     @property
     def invested(self) -> float:
@@ -49,7 +50,7 @@ class AccountSnapshot:
 
     @property
     def equity(self) -> float:
-        return self.cash + self.invested
+        return self.cash + self.invested + self.fund
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,22 @@ class RiskManager:
                 reasons = self._check_sell(order, account)
         return RiskVerdict(order.fingerprint, tuple(reasons))
 
+    def check_fund(self, order: Order, account: AccountSnapshot, held: int) -> RiskVerdict:
+        """Comprueba una orden del fondo del S&P 500, del que hay `held` participaciones.
+
+        No lleva stop ni límite de peso: es donde se guarda el dinero que no está en acciones. Sí
+        se respetan el botón de parada, los frenos por pérdidas y el efectivo que hay.
+        """
+        reasons = self._malformed(order, needs_stop=False)
+        if not reasons and order.side == "buy":
+            reasons = self.buying_halted(account)
+            cost = order.quantity * order.price * (1 + self._commission_rate)
+            if cost > account.cash + _EPSILON:
+                reasons.append(f"efectivo insuficiente ({cost:.2f} > {account.cash:.2f})")
+        elif not reasons and order.quantity > held:
+            reasons = [f"se venden {order.quantity} participaciones y solo hay {held}"]
+        return RiskVerdict(order.fingerprint, tuple(reasons))
+
     def buying_halted(self, account: AccountSnapshot) -> list[str]:
         """Motivos por los que ahora mismo no se puede comprar nada.
 
@@ -106,7 +123,7 @@ class RiskManager:
         return reasons
 
     @staticmethod
-    def _malformed(order: Order) -> list[str]:
+    def _malformed(order: Order, *, needs_stop: bool = True) -> list[str]:
         """Errores en los propios datos de la orden."""
         reasons: list[str] = []
         if order.side not in ("buy", "sell"):
@@ -118,8 +135,14 @@ class RiskManager:
         # `isfinite` descarta también NaN, que en las comparaciones pasaría desapercibido.
         if not math.isfinite(order.price) or order.price <= 0:
             reasons.append("precio no válido")
-        if order.side == "buy" and (
-            order.stop is None or not math.isfinite(order.stop) or not 0 < order.stop < order.price
+        if (
+            order.side == "buy"
+            and needs_stop
+            and (
+                order.stop is None
+                or not math.isfinite(order.stop)
+                or not 0 < order.stop < order.price
+            )
         ):
             reasons.append("stop-loss obligatorio y por debajo del precio")
         if order.target is not None and not order.target > order.price:

@@ -16,7 +16,8 @@ from broker.capital.allocation import (
     plan_transition,
     sleeve_of,
 )
-from broker.capital.sizing import position_size
+from broker.capital.fund import buying_account
+from broker.capital.sizing import CASH_BUFFER_RATE, position_size
 from broker.capital.sleeves import sleeve_account
 from broker.journal.store import Journal
 from broker.portfolio.exits import lowest_stop
@@ -74,7 +75,7 @@ def positions(journal: Journal, now: datetime) -> list[Row]:
                 "details": json.loads(decision["reasoning"]).get("details", []),
             }
         )
-    total = journal.cash + sum(row["value"] for row in result)
+    total = journal.cash + journal.fund_value + sum(row["value"] for row in result)
     for row in result:
         row["weight_pct"] = row["value"] / total * 100
     return result
@@ -85,7 +86,7 @@ def overview(journal: Journal, now: datetime) -> Row:
     open_positions = positions(journal, now)
     trades = journal.rows("trades")
     invested = sum(row["value"] for row in open_positions)
-    equity = journal.cash + invested
+    equity = journal.cash + invested + journal.fund_value
     heartbeat = journal.get_state("heartbeat")
     error = journal.get_state("last_error")
     error_at, _, error_text = (error or "").partition("|")
@@ -111,12 +112,30 @@ def overview(journal: Journal, now: datetime) -> Row:
         else None,
         "cash": journal.cash,
         "invested": invested,
+        "fund": fund(journal),
         "positions": len(open_positions),
         "unrealized": sum(row["pnl"] for row in open_positions),
         "realized": sum(row["pnl"] for row in trades),
         "realized_eur": sum(row["pnl_eur"] or 0.0 for row in trades),
         "trades": len(trades),
         "wins": sum(row["pnl"] > 0 for row in trades),
+    }
+
+
+def fund(journal: Journal) -> Row:
+    """Dinero que está en el fondo del S&P 500 y lo que ha ganado o perdido."""
+    held = journal.fund()
+    at, price = journal.fund_price
+    value = held.quantity * price
+    rows = sorted(journal.rows("fund_orders"), key=lambda row: int(row["id"]), reverse=True)
+    return {
+        "quantity": held.quantity,
+        "price": price,
+        "price_at": at or None,
+        "value": value,
+        "unrealized": value - held.cost,
+        "realized": held.realized,
+        "orders": rows[:20],
     }
 
 
@@ -158,7 +177,9 @@ def allocation_preview(journal: Journal, now: datetime, long_share_pct: int) -> 
     )
     if plan is None:
         return {"source": None, "amount": 0.0, "free_now": 0.0, "to_release": 0.0}
-    free = available_transfer(plan, values[plan.source].cash)
+    # El fondo se puede vender en cualquier sesión: cuenta como dinero libre.
+    fund_money = journal.fund_value if plan.source == "short" else 0.0
+    free = available_transfer(plan, values[plan.source].cash + fund_money)
     return {
         "source": plan.source,
         "amount": plan.remaining,
@@ -168,7 +189,7 @@ def allocation_preview(journal: Journal, now: datetime, long_share_pct: int) -> 
 
 
 def _sleeve_values(journal: Journal, now: datetime) -> dict[Sleeve, SleeveValue]:
-    invested: dict[Sleeve, float] = dict.fromkeys(SLEEVES, 0.0)
+    invested: dict[Sleeve, float] = {"short": journal.fund_value, "long": 0.0}
     for row in positions(journal, now):
         invested[sleeve_of(row["strategy"])] += row["value"]
     return {
@@ -250,7 +271,7 @@ def lowest_stop_for(position: Row, profile: RiskProfile) -> float:
     )
 
 
-def account_snapshot(journal: Journal, now: datetime) -> AccountSnapshot:
+def account_snapshot(journal: Journal, now: datetime, commission_rate: float) -> AccountSnapshot:
     """Foto de la parte de corto plazo, para comprobar una orden que se ejecutará más adelante.
 
     No cuentan los límites de hoy (compras hechas, pérdidas, botón de parada): cuando llegue el
@@ -261,9 +282,11 @@ def account_snapshot(journal: Journal, now: datetime) -> AccountSnapshot:
         cash=journal.cash,
         position_values={row["ticker"]: row["value"] for row in rows},
         position_quantities={row["ticker"]: row["quantity"] for row in rows},
+        fund=journal.fund_value,
     )
     strategies = {row["ticker"]: row["strategy"] for row in rows}
-    return sleeve_account(account, strategies, "short", cash=journal.sleeve_cash("short"))
+    part = sleeve_account(account, strategies, "short", cash=journal.sleeve_cash("short"))
+    return buying_account(part, 1.0, commission_rate + CASH_BUFFER_RATE)
 
 
 def orders(journal: Journal) -> list[Row]:

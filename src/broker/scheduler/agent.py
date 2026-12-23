@@ -6,7 +6,8 @@
   analiza, decide qué se comprará al día siguiente y actualiza el diario. Una vez al mes revisa
   también la cartera de largo plazo.
 
-El capital tiene dos partes, corto y largo plazo, y cada una solo compra con su dinero.
+El capital tiene dos partes, corto y largo plazo, y cada una solo compra con su dinero. Lo que
+corto plazo no usa está en un fondo del S&P 500, y se vende cuando hace falta para comprar.
 
 Son los mismos momentos que usa el backtest: señal al cierre y compra en la apertura siguiente.
 """
@@ -34,6 +35,7 @@ from broker.capital.allocation import (
     plan_transition,
     sleeve_of,
 )
+from broker.capital.fund import FundRules, adjustment, buying_account, shares_to_raise
 from broker.capital.sizing import CASH_BUFFER_RATE, position_size
 from broker.capital.sleeves import sleeve_account
 from broker.data.errors import DataSourceError
@@ -111,6 +113,7 @@ class Agent:
         trading_enabled: bool = True,
         long_term: ReviewSource | None = None,
         long_term_params: FundamentalParams | None = None,
+        fund: FundRules | None = None,
     ) -> None:
         self._journal = journal
         self._prices = prices
@@ -124,6 +127,7 @@ class Agent:
         self._trading_enabled = trading_enabled
         self._long_term = long_term  # None: no se revisa la cartera de largo plazo
         self._long_params = long_term_params or FundamentalParams()
+        self._fund = fund  # None: no se toca el fondo
         self._paused: frozenset[str] = frozenset()
         # Avisos y comprobaciones ya hechos hoy, para no repetirlos en cada ciclo.
         self._done_today: set[tuple[date, str]] = set()
@@ -137,6 +141,7 @@ class Agent:
         strategies: Sequence[Strategy],
         paused: Collection[str],
         trading_enabled: bool,
+        fund: FundRules | None = None,
     ) -> None:
         """Cambia los ajustes en marcha. Una estrategia en pausa no busca compras nuevas, pero
         sus posiciones abiertas se siguen vigilando."""
@@ -144,6 +149,10 @@ class Agent:
         self._strategies = {strategy.name: strategy for strategy in strategies}
         self._paused = frozenset(paused)
         self._trading_enabled = trading_enabled
+        if fund != self._fund:
+            # Reglas nuevas: se vuelve a ajustar hoy, aunque ya se hubiera hecho.
+            self._done_today = {item for item in self._done_today if item[1] != "fund"}
+        self._fund = fund
 
     # --- Reparto entre corto y largo plazo ----------------------------------------------------
 
@@ -157,7 +166,7 @@ class Agent:
         values: dict[Sleeve, SleeveValue] = {}
         for sleeve in SLEEVES:
             part = self._sleeve_account(day, sleeve)
-            values[sleeve] = SleeveValue(part.cash, part.invested)
+            values[sleeve] = SleeveValue(part.cash, part.invested + part.fund)
         transition = plan_transition(
             values, long_share_pct / 100, day, timedelta(days=transition_days)
         )
@@ -187,6 +196,8 @@ class Agent:
         transition = self._journal.transition
         if transition is None:
             return
+        if transition.source == "short" and self._trading_enabled:
+            self._raise_cash(transition.remaining, now, day)  # el fondo se puede vender ya
         remaining = self._move_free_cash(transition)
         if remaining is None or day < remaining.deadline or not self._trading_enabled:
             return
@@ -253,6 +264,85 @@ class Agent:
         transition = self._journal.transition
         return transition is not None and transition.source == sleeve_of(strategy)
 
+    # --- Fondo del S&P 500 --------------------------------------------------------------------
+
+    @property
+    def _cost_rate(self) -> float:
+        """Comisión y margen para el deslizamiento de una orden."""
+        return self._broker.commission_rate + CASH_BUFFER_RATE
+
+    def _buying_account(self, day: date, *, manual: bool = False) -> AccountSnapshot:
+        """Cuenta de corto plazo para comprar. Las órdenes a mano no tienen el tope del fondo."""
+        limited = self._fund is not None and self._fund.enabled and not manual
+        share = self._fund.strategy_share if limited and self._fund is not None else 1.0
+        return buying_account(self._sleeve_account(day, "short"), share, self._cost_rate)
+
+    def _raise_cash(self, needed: float, now: datetime, day: date) -> bool:
+        """Vende fondo hasta tener `needed` en efectivo. Devuelve False si no se consigue."""
+        missing = needed - self._journal.sleeve_cash("short")
+        held = self._journal.fund().quantity
+        if missing <= 0:
+            return True
+        if held == 0:
+            return False
+        try:
+            price = self._fund_price(now)
+        except DataSourceError as exc:
+            logger.warning("No se puede vender el fondo: %s", exc)
+            return False
+        self._trade_fund(-shares_to_raise(missing, price, self._cost_rate, held), price, now, day)
+        return self._journal.sleeve_cash("short") >= needed
+
+    def _balance_fund(self, now: datetime, day: date) -> None:
+        """Una vez al día, tras las compras de la apertura, invierte lo que sobra.
+
+        Si el efectivo ha bajado del mínimo, vende lo justo para reponerlo.
+        """
+        if self._fund is None or not self._trading_enabled or (day, "fund") in self._done_today:
+            return
+        held = self._journal.fund().quantity
+        if self._journal.decisions("pending") or (held == 0 and not self._fund.enabled):
+            return
+        try:
+            price = self._fund_price(now)
+        except DataSourceError as exc:
+            logger.warning("No se ajusta el fondo: %s", exc)
+            return
+        account = self._sleeve_account(day, "short")
+        change = adjustment(self._fund, account, price, held, self._cost_rate)
+        if change > 0 and (self._is_giving_money(MANUAL) or self._risk.buying_halted(account)):
+            return  # se vuelve a intentar en el próximo ciclo
+        if self._trade_fund(change, price, now, day):
+            self._done_today.add((day, "fund"))
+
+    def _trade_fund(self, change: int, price: float, now: datetime, day: date) -> bool:
+        """Compra (positivo) o vende (negativo) participaciones, si el riesgo lo permite."""
+        if change == 0:
+            return True
+        order = Order("buy" if change > 0 else "sell", BENCHMARK, abs(change), price)
+        held = self._journal.fund().quantity
+        verdict = self._risk.check_fund(order, self._sleeve_account(day, "short"), held)
+        if not verdict.passed:
+            logger.error("Orden del fondo bloqueada: %s", verdict)
+            return False
+        fill = self._broker.execute(order, verdict, now)
+        self._journal.add_fund_order(fill, fx=self._eurusd(day))
+        action = "He invertido" if change > 0 else "He sacado"
+        place = "en el" if change > 0 else "del"
+        self._notifier.send(
+            f"🏦 {action} {fill.quantity * fill.price:.2f} $ {place} fondo del S&P 500"
+        )
+        return True
+
+    def _fund_price(self, now: datetime) -> float:
+        """Cotización actual del fondo, que queda guardada para valorarlo."""
+        price = self._fresh_price(BENCHMARK, now)
+        _, last = self._journal.fund_price
+        if last > 0 and abs(price / last - 1) > SUSPICIOUS_MOVE:
+            raise DataSourceError(f"{BENCHMARK} pasa de {last:.2f} a {price:.2f}: posible split")
+        self._journal.set_fund_price(now.isoformat(), price)
+        return price
+
     # --- Durante la sesión ------------------------------------------------------------------
 
     def session_cycle(self, now: datetime) -> None:
@@ -262,6 +352,11 @@ class Agent:
         # Primero las ventas: limitan pérdidas y liberan efectivo.
         for position in self._journal.open_positions():
             self._watch_position(position, now, day)
+        if self._journal.fund().quantity > 0:
+            try:
+                self._fund_price(now)
+            except DataSourceError as exc:
+                logger.warning("Sin precio del fondo: %s", exc)
         self._advance_transition(now, day)
         for decision in self._journal.decisions("pending"):
             self._try_buy(decision, now, day)
@@ -269,6 +364,7 @@ class Agent:
         if self._trading_enabled:
             for order in self._journal.active_orders():
                 self._try_order(order, now, day)
+        self._balance_fund(now, day)
 
     def _watch_position(self, position: Position, now: datetime, day: date) -> None:
         """Vende la posición si se cumple alguna de sus reglas de salida."""
@@ -385,7 +481,9 @@ class Agent:
 
         sleeve = sleeve_of(decision.strategy)
         risk = self._risk_for(sleeve)
-        account = self._sleeve_account(day, sleeve)
+        account = (
+            self._sleeve_account(day, "long") if sleeve == "long" else self._buying_account(day)
+        )
         quantity = self._size(price, decision.stop, account, risk)
         if quantity == 0:
             self._cancel(decision, "no hay hueco en la cartera para una sola acción")
@@ -394,6 +492,10 @@ class Agent:
         verdict = risk.check(order, account)
         if not verdict.passed:
             self._cancel(decision, f"riesgo: {'; '.join(verdict.reasons)}")
+            return
+        cost = quantity * price * (1 + self._cost_rate)
+        if sleeve == "short" and not self._raise_cash(cost, now, day):
+            logger.warning("Compra de %s aplazada: falta vender el fondo", decision.ticker)
             return
         fill = self._broker.execute(order, verdict, now)
         self._journal.open_position(decision, fill, fx=self._eurusd(day))
@@ -444,11 +546,15 @@ class Agent:
             self._warn_order(order, day, "ya está en cartera")
             return
 
-        account = self._sleeve_account(day, "short")
+        account = self._buying_account(day, manual=True)
         request = Order("buy", order.ticker, order.quantity, price, order.stop, order.target)
         reason = order_rejection(request, account, self._risk, self._broker.commission_rate)
         if reason is not None:
             self._warn_order(order, day, reason)
+            return
+        cost = order.quantity * price * (1 + self._cost_rate)
+        if not self._raise_cash(cost, now, day):
+            self._warn_order(order, day, "no he podido vender el fondo para pagarla")
             return
         fill = self._broker.execute(request, self._risk.check(request, account), now)
         try:
@@ -486,11 +592,12 @@ class Agent:
             raise DataNotReadyError(f"Todavía no hay cierre de {BENCHMARK} del {day}.")
 
         self._mark_to_close(day)
+        self._journal.set_fund_price(day.isoformat(), float(benchmark["close"].iloc[-1]))
         account = self._account(day)
         self._journal.record_equity(
             day,
             cash=account.cash,
-            invested=account.invested,
+            invested=account.invested + account.fund,
             benchmark_close=float(benchmark["close"].iloc[-1]),
         )
         frames: dict[str, pd.DataFrame] = {}
@@ -500,7 +607,7 @@ class Agent:
                 frames[ticker] = frame
         logger.info("Cierre del %s: %d de %d activos", day, len(frames), len(self._watchlist))
 
-        short_account = self._sleeve_account(day, "short")
+        short_account = self._buying_account(day)
         choices = self._journal.strategy_choices()
         # Señales de cada acción: (estrategia, stop, objetivo).
         signals: dict[str, list[tuple[Strategy, float, float]]] = {}
@@ -751,6 +858,8 @@ class Agent:
             state,
             f"Capital: {account.equity:.2f} $ (efectivo {account.cash:.2f} $)",
         ]
+        if account.fund > 0:
+            lines.append(f"🏦 Fondo S&P 500: {account.fund:.2f} $")
         if self._journal.long_share_pct or self._journal.transition:
             for sleeve, name in zip(SLEEVES, ("Corto plazo", "Largo plazo"), strict=True):
                 part = self._sleeve_account(day, sleeve)
@@ -799,6 +908,7 @@ class Agent:
             previous_day_equity=self._journal.equity_before(day) or initial,
             previous_week_equity=self._journal.equity_before(monday) or initial,
             stopped=self._journal.stopped,
+            fund=self._journal.fund_value,
         )
 
     def _sleeve_account(self, day: date, sleeve: Sleeve) -> AccountSnapshot:

@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from broker.brokers.simulated import SimulatedBroker
+from broker.capital.fund import FundRules
 from broker.data.errors import DataSourceError
 from broker.data.events import CompanyEvents
 from broker.data.quotes import Quote
@@ -115,6 +116,7 @@ def _replay(
         notifier=SilentNotifier(),
         strategies=[BreakoutStrategy(), TrendMomentumStrategy()],
         watchlist=watchlist,
+        fund=FundRules(),
     )
     days = [start + timedelta(days=n) for n in range((end - start).days + 1)]
     for day in filter(is_session, days):

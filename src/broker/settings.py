@@ -8,6 +8,7 @@ import json
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 
+from broker.capital.fund import FundRules
 from broker.config import Config
 from broker.journal.store import Journal
 from broker.risk.profiles import PROFILES
@@ -47,6 +48,9 @@ class AgentSettings:
     long_term_enabled: bool = True  # False: largo plazo no compra, pero sigue vendiendo
     long_share_pct: int = 0  # parte del capital para largo plazo; el resto es de corto
     transition_days: int = 14  # plazo para pasar el dinero de una parte a la otra
+    fund_enabled: bool = True  # el dinero que no se usa va a un fondo del S&P 500
+    strategy_share_pct: int = 30  # con el fondo: parte con la que trabajan las estrategias
+    min_cash_pct: int = 10  # con el fondo: parte que se queda en efectivo
 
     def __post_init__(self) -> None:
         if self.risk_profile not in PROFILES:
@@ -55,12 +59,21 @@ class AgentSettings:
             raise SettingsError("El reparto tiene que estar entre 0 y 100 %.")
         if not 1 <= self.transition_days <= 90:
             raise SettingsError("La transición tiene que durar entre 1 y 90 días.")
+        if not 1 <= self.strategy_share_pct <= 100:
+            raise SettingsError("El dinero para las estrategias tiene que estar entre 1 y 100 %.")
+        if not 0 <= self.min_cash_pct <= 100:
+            raise SettingsError("El efectivo mínimo tiene que estar entre 0 y 100 %.")
         for item in fields(BreakoutParams):
             value = getattr(self.breakout, item.name)
             low, high = BREAKOUT_LIMITS[item.name]
             # Escrito así para que un NaN tampoco pase.
             if not low <= value <= high:
                 raise SettingsError(f"{item.name} tiene que estar entre {low:g} y {high:g}.")
+
+    @property
+    def fund(self) -> FundRules:
+        """Reglas del fondo con el formato que usa el agente."""
+        return FundRules(self.fund_enabled, self.strategy_share_pct / 100, self.min_cash_pct / 100)
 
     def as_config(self) -> dict[str, object]:
         """Un nombre y un valor por ajuste, para el historial de cambios del diario."""

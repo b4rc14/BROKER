@@ -132,6 +132,18 @@ MIGRATIONS: tuple[str, ...] = (
         created_at TEXT NOT NULL
     );
     """,
+    # 6: compras y ventas del fondo donde está el dinero que no se usa.
+    """
+    CREATE TABLE fund_orders (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        price REAL NOT NULL,
+        commission REAL NOT NULL,
+        fx REAL                           -- dólares por euro ese día
+    );
+    """,
 )
 
 

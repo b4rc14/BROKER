@@ -27,6 +27,7 @@ def sleeve_account(
         position_values={name: account.position_values[name] for name in tickers},
         position_quantities={name: account.position_quantities[name] for name in tickers},
         buys_today=buys_today,
+        fund=account.fund if sleeve == "short" else 0.0,  # el fondo es de corto plazo
     )
     # Las pérdidas que frenan las compras se miden en toda la cuenta: se escala el capital
     # anterior para que el porcentaje de pérdida salga igual que en ella.
