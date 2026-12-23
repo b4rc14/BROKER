@@ -30,6 +30,28 @@ export interface Overview {
   wins: number;
 }
 
+/** Una de las dos partes del capital: «short» (corto plazo) o «long» (largo plazo). */
+export interface Sleeve {
+  name: string;
+  total: number;
+  cash: number;
+  invested: number;
+  share_pct: number;
+}
+
+export interface Allocation {
+  long_share_pct: number;
+  sleeves: Sleeve[];
+  transition: { source: string; remaining: number; deadline: string } | null;
+}
+
+export interface AllocationPreview {
+  source: string | null;
+  amount: number;
+  free_now: number;
+  to_release: number;
+}
+
 export interface Position {
   id: number;
   ticker: string;
@@ -75,6 +97,7 @@ export interface Trade {
   pnl: number;
   return_pct: number;
   pnl_eur: number | null;
+  note: string;
   days: number;
 }
 
@@ -168,6 +191,9 @@ export interface Settings {
   trading_enabled: boolean;
   breakout_enabled: boolean;
   breakout: Record<string, number>;
+  long_term_enabled: boolean;
+  long_share_pct: number;
+  transition_days: number;
 }
 
 export interface SettingsResponse {

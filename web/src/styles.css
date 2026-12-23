@@ -298,3 +298,6 @@ tbody tr:hover { background: color-mix(in srgb, var(--page) 60%, transparent); }
   .decision summary { grid-template-columns: auto 1fr auto auto; }
   .decision-reason { grid-column: 1 / -1; grid-row: 2; white-space: normal; }
 }
+
+/* Texto suelto al pie de un panel, alineado con su título */
+.allocation-note { margin: 0; padding: 4px 20px 18px; }
