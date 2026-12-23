@@ -42,7 +42,7 @@ El panel solo escucha dentro del servidor (127.0.0.1). Para abrirlo desde fuera 
 cd /opt/broker/web && sudo -u broker npm ci && sudo -u broker npm run build
 
 # 2. En .env: PANEL_DOMAIN=broker.midominio.es. Y crear un usuario:
-cd /opt/broker && sudo -u broker uv run broker user
+cd /opt/broker && sudo -u broker .venv/bin/broker user
 
 # 3. En /etc/caddy/Caddyfile:
 #      broker.midominio.es {
