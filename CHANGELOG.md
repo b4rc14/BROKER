@@ -6,3 +6,20 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
+
+### Añadido
+
+- Escáner diario de señales de compra.
+- Tamaño de posición, perfiles de riesgo y comprobaciones PASS/BLOCK.
+- Motor de análisis: Monte Carlo, repetición histórica, liquidez, noticias y próximos resultados.
+- Broker simulado con comisiones y deslizamiento.
+- Diario en SQLite con evaluación automática de las decisiones e informes.
+- Avisos y botón de parada por Telegram.
+- Agente autónomo 24/7 con calendario de la NYSE y órdenes de terminal.
+- Configuración de despliegue con systemd y copias de seguridad.
+
+### Corregido
+
+- La caché de precios mezclaba escalas distintas tras un split o un dividendo.
+- Yahoo puede devolver la última sesión sin precios: se reconstruye con datos por horas.
+- El script del backtest fallaba en Windows al redirigir su salida.

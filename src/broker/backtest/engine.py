@@ -1,10 +1,10 @@
 """Motor de backtesting: simula una estrategia sobre varios activos con un capital común."""
 
-import math
 from dataclasses import dataclass
 
 import pandas as pd
 
+from broker.capital.sizing import shares_to_buy
 from broker.strategies.base import Strategy
 
 
@@ -42,13 +42,16 @@ def position_size(
     equity: float, price: float, stop: float, cash: float, config: BacktestConfig
 ) -> int:
     """Acciones a comprar: limitadas por el riesgo, por el hueco de cartera y por el efectivo."""
-    risk_per_share = price - stop
-    if risk_per_share <= 0:
-        return 0
-    by_risk = equity * config.risk_per_trade / risk_per_share
-    by_slot = equity / config.max_positions / price
-    by_cash = cash / (price * (1 + config.commission_rate))
-    return max(0, math.floor(min(by_risk, by_slot, by_cash)))
+    # Usa la misma fórmula que el agente en real, para que el backtest sea representativo.
+    return shares_to_buy(
+        equity=equity,
+        cash=cash,
+        price=price,
+        stop=stop,
+        risk_per_trade=config.risk_per_trade,
+        max_position_pct=1 / config.max_positions,
+        commission_rate=config.commission_rate,
+    )
 
 
 def run_backtest(

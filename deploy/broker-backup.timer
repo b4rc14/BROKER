@@ -1,0 +1,11 @@
+# Lanza la copia cada noche, con la bolsa cerrada.
+[Unit]
+Description=Copia diaria del diario de Broker
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+# Si el servidor estaba apagado a esa hora, la hace al encenderse.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

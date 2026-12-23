@@ -1,0 +1,29 @@
+# Servicio de systemd: arranca el agente con el servidor y lo reinicia si se cae.
+[Unit]
+Description=Broker, agente bursátil autónomo (simulado)
+# Espera a tener red: sin ella no hay precios.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=broker
+WorkingDirectory=/opt/broker
+# El .env con las claves lo lee el propio programa desde WorkingDirectory.
+ExecStart=/opt/broker/.venv/bin/broker run
+Restart=on-failure
+RestartSec=30
+# Tiempo para terminar el ciclo en curso antes de forzar la parada.
+TimeoutStopSec=120
+
+# Permisos mínimos: todo el disco en solo lectura salvo la carpeta de datos.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/broker/data
+# yfinance guarda una caché propia: se le da una carpeta donde pueda escribir.
+CacheDirectory=broker
+Environment=XDG_CACHE_HOME=/var/cache/broker
+
+[Install]
+WantedBy=multi-user.target

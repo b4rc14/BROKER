@@ -1,8 +1,8 @@
-"""Conectores de broker: interfaz común + implementaciones (v1).
+"""Conectores de broker: interfaz común + implementaciones.
 
 Sirve para que el agente opere sin depender de un broker concreto: una interfaz
-común y conectores intercambiables (primero la cuenta demo de eToro; Alpaca como
-alternativa). Solo cuenta demo.
+común (`base.py`) y conectores intercambiables. En la v1, un broker simulado propio
+(`simulated.py`); en la v3, la cuenta demo de eToro.
 
-# TODO: diseñar la interfaz común de broker e implementar el conector de eToro demo.
+# TODO (v3): implementar el conector de la cuenta demo de eToro.
 """

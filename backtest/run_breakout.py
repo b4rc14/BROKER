@@ -12,6 +12,7 @@ from broker.data.cache import CachedPriceSource
 from broker.data.errors import DataSourceError
 from broker.data.sources.yahoo import YahooPriceSource
 from broker.data.watchlist import load_watchlist
+from broker.logging_setup import use_utf8_output
 from broker.strategies.short_term.breakout import BreakoutStrategy
 
 START = date(2015, 1, 1)
@@ -20,6 +21,7 @@ RESULTS_DIR = Path("backtest/results")
 
 
 def main() -> None:
+    use_utf8_output()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
     end = date.today() - timedelta(days=1)
     source = CachedPriceSource(YahooPriceSource(), Path("data/prices"))

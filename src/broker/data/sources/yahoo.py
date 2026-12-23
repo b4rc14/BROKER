@@ -40,6 +40,28 @@ def normalize_yahoo_frame(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
     return frame[list(PRICE_COLUMNS)]
 
 
+def fill_missing_days(raw: pd.DataFrame, hourly: pd.DataFrame) -> pd.DataFrame:
+    """Completa los días sin precios (NaN) a partir de las barras de cada hora.
+
+    El cierre reconstruido puede variar unos céntimos del oficial. Cuando Yahoo publique el
+    bueno, la caché notará la diferencia y renovará el histórico.
+    """
+    filled = raw.copy()
+    bars = hourly.dropna(subset=["Close"])
+    bar_days = pd.DatetimeIndex(bars.index).date
+    for day in raw.index[raw["Close"].isna()]:
+        day_bars = bars[bar_days == day.date()]
+        if day_bars.empty:
+            continue
+        filled.loc[day, ["Open", "High", "Low", "Close"]] = [
+            day_bars["Open"].iloc[0],
+            day_bars["High"].max(),
+            day_bars["Low"].min(),
+            day_bars["Close"].iloc[-1],
+        ]
+    return filled
+
+
 class YahooPriceSource:
     """Precios diarios ajustados desde Yahoo Finance. Cumple `PriceSource`."""
 
@@ -58,6 +80,11 @@ class YahooPriceSource:
                 interval="1d",
                 auto_adjust=True,
             )
+            # De madrugada, Yahoo a veces devuelve la última sesión con volumen pero sin
+            # precios. Solo se repara el último día: las barras horarias antiguas no existen.
+            if not raw.empty and pd.isna(raw["Close"].iloc[-1]):
+                hourly = yf.Ticker(ticker).history(period="5d", interval="1h")
+                raw = pd.concat([raw.iloc[:-1], fill_missing_days(raw.iloc[-1:], hourly)])
         except Exception as exc:
             raise DataSourceError(f"Error al descargar `{ticker}` de Yahoo: {exc}") from exc
 

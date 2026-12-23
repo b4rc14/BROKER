@@ -1,8 +1,7 @@
 """Cartera: posiciones y vigilancia de venta (v1).
 
-Sirve para saber qué posiciones están abiertas, qué estrategia abrió cada una y
-con qué tesis, y para vigilarlas aplicando las señales de venta adecuadas.
+Sirve para vigilar las posiciones abiertas y aplicarles las señales de venta de
+la estrategia que las abrió. Las posiciones se guardan en el diario (`journal`).
 
-# TODO: implementar el seguimiento de posiciones abiertas y su ganancia o
-# pérdida no realizada.
+- `exits.py`: reglas de venta y detección de splits.
 """
