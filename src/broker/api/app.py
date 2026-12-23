@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from broker.api import queries
-from broker.api.auth import SESSION_DURATION, Auth, TooManyAttemptsError
+from broker.api.auth import Auth, TooManyAttemptsError
+from broker.api.security import SESSION_DURATION
 from broker.brokers.simulated import SimulatedBroker
 from broker.config import Config
 from broker.data.cache import CachedPriceSource
@@ -52,7 +53,7 @@ class PanelOptions:
 
     config: Config
     database: Path
-    auth: Auth | None  # None solo en la demostración, que no tiene datos reales
+    auth: Auth
     web_folder: Path
     prices: CachedPriceSource  # el panel solo lee lo guardado: nunca descarga
     watchlist: list[str]
@@ -122,9 +123,7 @@ def create_app(options: PanelOptions) -> FastAPI:
         return response
 
     def logged_in(request: Request) -> bool:
-        return options.auth is None or options.auth.is_valid(
-            request.cookies.get(COOKIE), datetime.now(UTC)
-        )
+        return options.auth.is_valid(request.cookies.get(COOKIE), datetime.now(UTC))
 
     @contextmanager
     def open_journal() -> Iterator[Journal]:
@@ -137,26 +136,21 @@ def create_app(options: PanelOptions) -> FastAPI:
 
     @app.get("/api/session")
     def session(request: Request) -> dict[str, bool]:
-        return {
-            "logged_in": logged_in(request),
-            "needs_login": options.auth is not None,
-            "demo": options.demo,
-        }
+        return {"logged_in": logged_in(request), "demo": options.demo}
 
     @app.post("/api/login")
     def login(
-        password: Annotated[str, Body(embed=True, max_length=200)],
+        username: Annotated[str, Body(max_length=50)],
+        password: Annotated[str, Body(max_length=200)],
         request: Request,
         response: Response,
     ) -> dict[str, bool]:
-        if options.auth is None:
-            return {"ok": True}
         try:
-            token = options.auth.login(password, datetime.now(UTC))
+            token = options.auth.login(username.strip(), password, datetime.now(UTC))
         except TooManyAttemptsError:
             raise HTTPException(429, "Demasiados intentos. Espera 5 minutos.") from None
         if token is None:
-            raise HTTPException(401, "Contraseña incorrecta.")
+            raise HTTPException(401, "Usuario o contraseña incorrectos.")
         response.set_cookie(
             COOKIE,
             token,
@@ -169,8 +163,7 @@ def create_app(options: PanelOptions) -> FastAPI:
 
     @app.post("/api/logout")
     def logout(request: Request, response: Response) -> dict[str, bool]:
-        if options.auth is not None:
-            options.auth.logout(request.cookies.get(COOKIE))
+        options.auth.logout(request.cookies.get(COOKIE))
         response.delete_cookie(COOKIE)
         return {"ok": True}
 

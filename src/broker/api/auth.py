@@ -1,14 +1,11 @@
-"""Login del panel: una sola contraseña y sesiones en memoria."""
+"""Inicio de sesión del panel. Las contraseñas y los parámetros están en `security.py`."""
 
 import hashlib
-import hmac
 import secrets
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime
 
-MIN_PASSWORD_LENGTH = 12
-SESSION_DURATION = timedelta(hours=12)
-MAX_FAILURES = 5
-FAILURE_WINDOW = timedelta(minutes=5)
+from broker.api.security import FAILURE_WINDOW, MAX_FAILURES, SESSION_DURATION, matches, protect
 
 
 class TooManyAttemptsError(Exception):
@@ -16,24 +13,25 @@ class TooManyAttemptsError(Exception):
 
 
 class Auth:
-    """Comprueba la contraseña y gestiona las sesiones. Al reiniciar hay que volver a entrar."""
+    """Comprueba los usuarios y gestiona las sesiones. Al reiniciar hay que volver a entrar."""
 
-    def __init__(self, password: str) -> None:
-        if len(password) < MIN_PASSWORD_LENGTH:
-            raise ValueError(
-                f"PANEL_PASSWORD tiene que tener al menos {MIN_PASSWORD_LENGTH} caracteres."
-            )
-        self._password = _digest(password)
+    def __init__(self, find_password: Callable[[str], str | None]) -> None:
+        """`find_password`: contraseña protegida de un usuario, o None si no existe."""
+        self._find_password = find_password
+        # Para un usuario que no existe se comprueba esta: así tarda lo mismo y no se puede
+        # averiguar qué usuarios hay.
+        self._nobody = protect(secrets.token_urlsafe(32))
         self._sessions: dict[bytes, datetime] = {}
         self._failures: list[datetime] = []
 
-    def login(self, password: str, now: datetime) -> str | None:
-        """Devuelve el identificador de una sesión nueva, o None si la contraseña no es."""
+    def login(self, username: str, password: str, now: datetime) -> str | None:
+        """Devuelve el identificador de una sesión nueva, o None si los datos no son correctos."""
         self._failures = [at for at in self._failures if now - at < FAILURE_WINDOW]
         if len(self._failures) >= MAX_FAILURES:
             raise TooManyAttemptsError
-        # `compare_digest` tarda siempre lo mismo: el tiempo no da pistas sobre la contraseña.
-        if not hmac.compare_digest(_digest(password), self._password):
+        saved = self._find_password(username)
+        correct = matches(password, saved or self._nobody)
+        if saved is None or not correct:
             self._failures.append(now)
             return None
         self._failures.clear()
@@ -54,5 +52,6 @@ class Auth:
             self._sessions.pop(_digest(token), None)
 
 
-def _digest(text: str) -> bytes:
-    return hashlib.sha256(text.encode()).digest()
+def _digest(token: str) -> bytes:
+    """Las sesiones son textos largos al azar: para ellas basta una huella rápida."""
+    return hashlib.sha256(token.encode()).digest()

@@ -21,6 +21,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Estrategia de largo plazo con resultados de la SEC, su backtest y revisión mensual en el agente.
 - Máximo de 5 empresas por sector en largo plazo.
 - Reparto del capital entre corto y largo plazo desde el panel, con transición gradual.
+- Inicio de sesión del panel con usuarios guardados en la base de datos.
 - Panel de control web con login: resumen, cartera, operaciones, decisiones y ajustes.
 - Ficha de cada acción con gráfico de precios, operaciones y decisiones.
 - Stop y objetivo de cada posición modificables desde su ficha.

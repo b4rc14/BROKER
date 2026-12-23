@@ -67,7 +67,7 @@ export function App() {
 
   if (error) return <main className="login"><p role="alert">{error}</p><button onClick={check}>Reintentar</button></main>;
   if (!session) return null;
-  if (!session.logged_in) return <Login onDone={check} />;
+  if (!session.logged_in) return <Login demo={session.demo} onDone={check} />;
   return <Dashboard session={session} onExpired={check} />;
 }
 
@@ -89,7 +89,7 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
           ))}
         </nav>
         {overview.data && <AgentControl overview={overview.data} demo={session.demo} reload={overview.reload} />}
-        {session.needs_login && <button type="button" className="quiet" onClick={() => void logout()}>Salir</button>}
+        <button type="button" className="quiet" onClick={() => void logout()}>Salir</button>
       </header>
       {session.demo && (
         <p className="banner">
