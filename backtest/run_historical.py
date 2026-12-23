@@ -1,9 +1,12 @@
-"""Backtest de la estrategia con las empresas que estaban en el S&P 500 en cada momento.
+"""Backtest de una estrategia con las empresas que estaban en el S&P 500 en cada momento.
+
+Uso: `run_historical.py [breakout|momentum]` (por defecto, breakout).
 
 Corrige el sesgo de supervivencia de `run_breakout.py`, que solo usa las 50 mayores de hoy.
 La primera vez descarga los precios de unas 750 empresas (un par de minutos).
 """
 
+import argparse
 import random
 from datetime import date, timedelta
 
@@ -13,18 +16,26 @@ from broker.backtest.engine import run_backtest
 from broker.backtest.metrics import annual_return, max_drawdown
 from broker.backtest.universe_data import load_universe_data
 from broker.logging_setup import use_utf8_output
+from broker.strategies.base import Strategy
 from broker.strategies.short_term.breakout import BreakoutStrategy
+from broker.strategies.short_term.trend_momentum import TrendMomentumStrategy
 
 START = date(2015, 1, 1)
 # Los indicadores necesitan días previos; se cargan antes, pero sin poder comprar.
-WARM_UP = timedelta(days=200)
+WARM_UP = timedelta(days=400)
 # Con más señales que huecos, el orden de compra es arbitrario: se prueban varios al azar para
 # distinguir el resultado de la estrategia de la suerte.
 ORDERS = 10
+STRATEGIES: dict[str, Strategy] = {
+    item.name: item for item in (BreakoutStrategy(), TrendMomentumStrategy())
+}
 
 
 def main() -> None:
     use_utf8_output()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("strategy", nargs="?", default="breakout", choices=STRATEGIES)
+    strategy = STRATEGIES[parser.parse_args().strategy]
     end = date.today() - timedelta(days=1)
     data = load_universe_data(START, end, WARM_UP)
     prices, members, benchmark = data.prices, data.members, data.benchmark
@@ -37,7 +48,7 @@ def main() -> None:
     for seed in range(ORDERS):
         order = random.Random(seed).sample(sorted(prices), len(prices))
         result = run_backtest(
-            {ticker: prices[ticker] for ticker in order}, BreakoutStrategy(), eligible=eligible
+            {ticker: prices[ticker] for ticker in order}, strategy, eligible=eligible
         )
         equity = result.equity.loc[str(START) :]
         trades.append(result.trades)
@@ -54,7 +65,7 @@ def main() -> None:
         )
     table = pd.DataFrame(rows).set_index("")
     runs = table.iloc[2:]
-    print(f"\nEstrategia breakout, {START} → {end}, {ORDERS} órdenes de compra al azar:\n")
+    print(f"\nEstrategia {strategy.name}, {START} → {end}, {ORDERS} órdenes de compra al azar:\n")
     summary = pd.concat(
         [
             table.iloc[:2],
