@@ -14,9 +14,17 @@ from typing import Literal
 Sleeve = Literal["short", "long"]  # cada una de las dos partes del capital
 SLEEVES: tuple[Sleeve, Sleeve] = ("short", "long")
 
+# Nombre de la estrategia de largo plazo. Todo lo demás (ruptura y órdenes a mano) es corto.
+LONG_TERM = "fundamental"
+
 DEFAULT_TRANSITION = timedelta(days=14)
 # Por debajo de esto no compensa vender: la transición se da por terminada.
 MIN_TRANSFER = 1.0
+
+
+def sleeve_of(strategy: str) -> Sleeve:
+    """Parte del capital a la que pertenece una estrategia."""
+    return "long" if strategy == LONG_TERM else "short"
 
 
 @dataclass(frozen=True)
@@ -38,6 +46,7 @@ class Transition:
     source: Sleeve
     remaining: float
     deadline: date  # a partir de este día se vende lo que haga falta
+    note: str = ""  # reparto anterior y nuevo, para el diario
 
     @property
     def destination(self) -> Sleeve:

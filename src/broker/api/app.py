@@ -68,6 +68,9 @@ class SettingsBody(BaseModel):
     trading_enabled: bool
     breakout_enabled: bool
     breakout: BreakoutParams
+    long_term_enabled: bool
+    long_share_pct: int
+    transition_days: int
 
 
 class LevelsBody(BaseModel):
@@ -306,6 +309,9 @@ def create_app(options: PanelOptions) -> FastAPI:
                 trading_enabled=body.trading_enabled,
                 breakout_enabled=body.breakout_enabled,
                 breakout=body.breakout,
+                long_term_enabled=body.long_term_enabled,
+                long_share_pct=body.long_share_pct,
+                transition_days=body.transition_days,
             )
         except SettingsError as exc:
             raise HTTPException(422, str(exc)) from None

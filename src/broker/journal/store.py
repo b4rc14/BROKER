@@ -5,7 +5,7 @@ import sqlite3
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ from typing import Any
 import pandas as pd
 
 from broker.brokers.base import Fill
+from broker.capital.allocation import Sleeve, Transition, after_transfer, sleeve_of
 from broker.journal.schema import migrate
 
 _SQLITE_PREFIX = "sqlite:///"
@@ -162,6 +163,52 @@ class Journal:
             raise RuntimeError("La cuenta no está iniciada: falta llamar a `start_account`.")
         return float(value)
 
+    # --- Reparto entre corto y largo plazo ---------------------------------------------------
+    # Se guarda el efectivo de largo plazo; el de corto es el resto. Así un diario anterior al
+    # reparto sigue valiendo: todo es de corto plazo.
+
+    def sleeve_cash(self, sleeve: Sleeve) -> float:
+        """Efectivo libre de una de las dos partes."""
+        long_cash = float(self.get_state("long_cash") or 0.0)
+        return long_cash if sleeve == "long" else self.cash - long_cash
+
+    @property
+    def long_share_pct(self) -> int:
+        """Último porcentaje de largo plazo aplicado."""
+        return int(self.get_state("long_share_pct") or 0)
+
+    @property
+    def transition(self) -> Transition | None:
+        """Cambio de reparto en curso."""
+        saved = self.get_state("transition")
+        if not saved:
+            return None
+        data = json.loads(saved)
+        return Transition(**{**data, "deadline": date.fromisoformat(data["deadline"])})
+
+    def set_allocation(self, long_share_pct: int, transition: Transition | None) -> None:
+        """Guarda un reparto nuevo. La transición anterior, si la había, se cancela."""
+        with self.transaction():
+            self.set_state("long_share_pct", str(long_share_pct))
+            self._save_transition(transition)
+
+    def transfer(self, transition: Transition, amount: float) -> Transition | None:
+        """Pasa `amount` de una parte a la otra y devuelve lo que queda de la transición."""
+        remaining = after_transfer(transition, amount)
+        with self.transaction():
+            sign = 1 if transition.destination == "long" else -1
+            self.set_state("long_cash", repr(self.sleeve_cash("long") + sign * amount))
+            self._save_transition(remaining)
+        return remaining
+
+    def end_transition(self) -> None:
+        self._save_transition(None)
+
+    def _save_transition(self, transition: Transition | None) -> None:
+        self.set_state(
+            "transition", "" if transition is None else json.dumps(asdict(transition), default=str)
+        )
+
     def start_account(self, initial_capital: float) -> None:
         """Ingresa el capital inicial la primera vez; después no hace nada."""
         if self.get_state("cash") is None:
@@ -305,7 +352,7 @@ class Journal:
                 decision.price,
             ),
         )
-        self._add_cash(-(fill.quantity * fill.price + fill.commission))
+        self._add_cash(-(fill.quantity * fill.price + fill.commission), decision.strategy)
 
     # --- Órdenes puestas a mano -------------------------------------------------------------
 
@@ -405,7 +452,14 @@ class Journal:
             self._insert_position(decision, fill, fx)
 
     def close_position(
-        self, position: Position, fill: Fill, *, reason: str, fx: float | None, kind: str
+        self,
+        position: Position,
+        fill: Fill,
+        *,
+        reason: str,
+        fx: float | None,
+        kind: str,
+        note: str = "",
     ) -> Trade:
         """Registra una venta total o parcial y devuelve su ganancia o pérdida."""
         if not 0 < fill.quantity <= position.quantity:
@@ -435,7 +489,8 @@ class Journal:
             self._db.execute(
                 "INSERT INTO trades (position_id, ticker, strategy, kind, entry_at, entry_price, "
                 "exit_at, exit_price, quantity, reason, commissions, entry_fx, exit_fx, pnl, "
-                "return_pct, pnl_eur) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "return_pct, pnl_eur, note) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     position.id,
                     position.ticker,
@@ -453,13 +508,16 @@ class Journal:
                     trade.pnl,
                     trade.return_pct,
                     pnl_eur,
+                    note,
                 ),
             )
-            self._add_cash(proceeds)
+            self._add_cash(proceeds, position.strategy)
         return trade
 
-    def _add_cash(self, amount: float) -> None:
-        """Suma (o resta) efectivo. Solo se usa dentro de una transacción."""
+    def _add_cash(self, amount: float, strategy: str) -> None:
+        """Suma (o resta) efectivo a la parte de esa estrategia, dentro de una transacción."""
+        if sleeve_of(strategy) == "long":
+            self.set_state("long_cash", repr(self.sleeve_cash("long") + amount))
         self.set_state("cash", repr(self.cash + amount))
 
     def open_positions(self) -> list[Position]:
@@ -479,10 +537,22 @@ class Journal:
             for row in rows
         ]
 
-    def buys_between(self, start: datetime, end: datetime) -> int:
-        """Número de compras ejecutadas en el intervalo [start, end)."""
-        opened = (row["opened_at"] for row in self._db.execute("SELECT opened_at FROM positions"))
-        return sum(start <= datetime.fromisoformat(value) < end for value in opened)
+    def buys_between(self, start: datetime, end: datetime, sleeve: Sleeve) -> int:
+        """Número de compras de una parte ejecutadas en el intervalo [start, end)."""
+        rows = self._db.execute("SELECT opened_at, strategy FROM positions")
+        return sum(
+            start <= datetime.fromisoformat(row["opened_at"]) < end
+            and sleeve_of(row["strategy"]) == sleeve
+            for row in rows
+        )
+
+    def raise_target(self, position: Position, target: float) -> None:
+        """Sube el objetivo si los resultados han mejorado, salvo que se haya puesto a mano."""
+        self._db.execute(
+            "UPDATE positions SET target = ? WHERE id = ? AND target < ? AND NOT EXISTS "
+            "(SELECT 1 FROM config_changes WHERE name = ?)",
+            (target, position.id, target, f"target:{position.ticker}:{position.id}"),
+        )
 
     def set_reference(self, position_id: int, day: date, close: float) -> None:
         """Guarda el último cierre conocido, para poder detectar un split después."""

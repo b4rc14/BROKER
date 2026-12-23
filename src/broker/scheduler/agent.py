@@ -463,7 +463,7 @@ class Agent:
             position_quantities=quantities,
             previous_day_equity=self._journal.equity_before(day) or initial,
             previous_week_equity=self._journal.equity_before(monday) or initial,
-            buys_today=self._journal.buys_between(midnight, midnight + timedelta(days=1)),
+            buys_today=self._journal.buys_between(midnight, midnight + timedelta(days=1), "short"),
             stopped=self._journal.stopped,
         )
 
