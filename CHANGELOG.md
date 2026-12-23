@@ -21,6 +21,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Estrategia de largo plazo con resultados de la SEC, su backtest y revisión mensual en el agente.
 - Máximo de 5 empresas por sector en largo plazo.
 - Reparto del capital entre corto y largo plazo desde el panel, con transición gradual.
+- `broker start`: agente y panel con una sola orden. Se impide arrancar dos agentes a la vez.
 - Fondo del S&P 500 para el dinero que no está en acciones, con un tope para las estrategias.
 - Backtest de invertir el dinero parado en el S&P 500 o en renta fija.
 - Estudio de los fallos de las estrategias de corto plazo.

@@ -9,6 +9,8 @@ import getpass
 import logging
 import secrets
 import signal
+import subprocess
+import sys
 import threading
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -41,6 +43,7 @@ from broker.notifier.telegram import TelegramNotifier
 from broker.risk.manager import RiskManager
 from broker.risk.profiles import PROFILES
 from broker.scheduler.agent import Agent
+from broker.scheduler.lock import AlreadyRunningError, single_agent
 from broker.scheduler.market_calendar import NEW_YORK
 from broker.scheduler.runner import Runner
 from broker.settings import AgentSettings, load_settings
@@ -60,7 +63,8 @@ CLOSES_DIR = Path("data/closes/live")  # aparte de los del backtest, que abarcan
 BACKUPS_DIR = Path("data/backups")
 
 COMMANDS = {
-    "run": "arranca el agente 24/7 (por defecto)",
+    "start": "arranca el agente y el panel juntos",
+    "run": "arranca solo el agente 24/7 (por defecto)",
     "once": "hace una sola pasada con lo que toque ahora y termina",
     "status": "muestra el estado de la cuenta",
     "report": "muestra resultados de operaciones y decisiones",
@@ -134,6 +138,17 @@ def apply_settings(agent: Agent, settings: AgentSettings) -> None:
         fund=settings.fund,
     )
     agent.apply_allocation(settings.long_share_pct, settings.transition_days, datetime.now(UTC))
+
+
+def run_with_panel(config: Config, journal: Journal, port: int) -> None:
+    """Arranca el panel en otro proceso y el agente en este. Al cerrar, se paran los dos."""
+    prepare_users(config, journal)
+    panel = subprocess.Popen([sys.executable, "-m", "broker", "panel", "--port", str(port)])
+    try:
+        run_agent(config, journal, once=False)
+    finally:
+        panel.terminate()
+        panel.wait()
 
 
 def run_agent(config: Config, journal: Journal, *, once: bool) -> None:
@@ -288,9 +303,13 @@ def main(argv: list[str] | None = None) -> None:
     journal = Journal(database_path(config.database_url))
     try:
         journal.start_account(config.initial_capital)
-        if command in ("run", "once"):
-            logger.info("Broker %s arrancado en modo %s", __version__, config.broker_mode)
-            run_agent(config, journal, once=command == "once")
+        if command in ("start", "run", "once"):
+            with single_agent(database_path(config.database_url)):
+                logger.info("Broker %s arrancado en modo %s", __version__, config.broker_mode)
+                if command == "start":
+                    run_with_panel(config, journal, arguments.port)
+                else:
+                    run_agent(config, journal, once=command == "once")
         elif command == "status":
             print(build_agent(config, journal, LogNotifier()).status(datetime.now(UTC)))
         elif command == "report":
@@ -306,6 +325,8 @@ def main(argv: list[str] | None = None) -> None:
         else:
             journal.stopped = command == "stop"
             print("Parado: no se harán más compras." if journal.stopped else "Reanudado.")
+    except AlreadyRunningError as exc:
+        raise SystemExit(str(exc)) from None
     finally:
         journal.close()
 

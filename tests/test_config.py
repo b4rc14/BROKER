@@ -7,6 +7,7 @@ import pytest
 from broker import config as config_module
 from broker.__main__ import main
 from broker.config import ConfigError, load_config
+from broker.scheduler.lock import AlreadyRunningError, single_agent
 
 
 @pytest.fixture(autouse=True)
@@ -51,3 +52,14 @@ def test_stop_button_from_the_terminal(capsys: pytest.CaptureFixture[str]) -> No
     main(["status"])
     main(["report"])
     assert "funcionando" in capsys.readouterr().out
+
+
+def test_two_agents_cannot_share_an_account(tmp_path: Path) -> None:
+    database = tmp_path / "broker.db"
+    with single_agent(database):
+        with pytest.raises(AlreadyRunningError), single_agent(database):
+            pass
+        with single_agent(tmp_path / "other.db"):
+            pass  # otra cuenta no molesta
+    with single_agent(database):
+        pass  # al cerrar el primero se puede volver a abrir

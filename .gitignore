@@ -19,6 +19,7 @@ data/*.db-journal
 # Archivos auxiliares del modo WAL de SQLite
 data/*.db-wal
 data/*.db-shm
+data/*.lock
 data/backups/
 data/prices/
 data/universe/

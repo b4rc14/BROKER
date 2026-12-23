@@ -93,7 +93,8 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 
 | Orden | Para qué |
 |---|---|
-| `uv run broker` | Arranca el agente 24/7 |
+| `uv run broker start` | Arranca el agente y el panel juntos (Ctrl+C cierra los dos) |
+| `uv run broker` | Arranca solo el agente 24/7. No deja tener dos a la vez con la misma cuenta |
 | `uv run broker once` | Una sola pasada con lo que toque ahora |
 | `uv run broker status` | Estado de la cuenta |
 | `uv run broker report` | Resultados de operaciones y decisiones |
