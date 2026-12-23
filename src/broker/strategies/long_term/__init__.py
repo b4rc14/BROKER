@@ -1,9 +1,6 @@
-"""Estrategia de largo plazo (v2).
+"""Estrategia de largo plazo (v2): empresas que crecen a un precio razonable (`fundamental.py`).
 
-Sirve para detectar oportunidades con horizonte de meses a años a partir de
-resultados de las empresas, valoración y tendencia de fondo, y para vender
-cuando la tesis se invalida o la valoración es excesiva.
-
-# TODO (v2): implementar la estrategia de largo plazo sobre la interfaz común.
-# No tocar hasta terminar y lanzar la v1.
+Detecta oportunidades con horizonte de meses a años a partir de los resultados de las empresas,
+su valoración y la tendencia de fondo. Vende cuando los resultados empeoran o el precio es
+excesivo. De momento solo la usa el backtest.
 """

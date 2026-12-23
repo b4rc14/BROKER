@@ -34,3 +34,19 @@ def summarize(result: BacktestResult, benchmark_close: pd.Series) -> dict[str, f
         "benchmark_annual_return_pct": annual_return(benchmark),
         "benchmark_max_drawdown_pct": max_drawdown(benchmark),
     }
+
+
+def describe(equity: pd.Series) -> dict[str, float]:
+    """Medidas de una curva, en el periodo completo y por mitades."""
+    returns = equity.pct_change().dropna()
+    middle = equity.index[len(equity) // 2]
+    last_year = equity.loc[equity.index[-1] - pd.Timedelta(days=365) :]
+    return {
+        "anual_pct": annual_return(equity),
+        "peor_caida_pct": max_drawdown(equity),
+        # Rentabilidad por unidad de riesgo: ganar más arriesgando más no tiene mérito.
+        "sharpe": float(returns.mean() / returns.std() * 252**0.5),
+        "1a_mitad_pct": annual_return(equity.loc[:middle]),
+        "2a_mitad_pct": annual_return(equity.loc[middle:]),
+        "ultimo_año_pct": float(last_year.iloc[-1] / last_year.iloc[0] - 1) * 100,
+    }

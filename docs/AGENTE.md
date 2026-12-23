@@ -51,6 +51,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run python backtest/run_breakout.py` | Backtest de la estrategia |
 | `uv run python backtest/run_historical.py` | Backtest sin sesgo, con las empresas que había en el S&P 500 en cada momento |
 | `uv run python backtest/run_momentum.py` | Backtest de la rotación por momentum (experimento) |
+| `uv run python backtest/run_long_term.py` | Backtest de la estrategia de largo plazo |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
 
 La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
@@ -126,6 +127,28 @@ Cada mes, las 20 empresas del S&P 500 que más han subido en 12 meses (sin conta
 - **Depende de la época**: 6,7 % anual en la primera mitad y 16,1 % en la segunda.
 - **El último año no es una prueba**: va del 9 % al 30 % según el día del mes en que se revisa.
 - La variante de 6 meses dio un 15,3 % anual, pero también con peor Sharpe (0,67) que el índice. Elegirla ahora, después de ver los resultados, sería ajustar al pasado.
+
+### Estrategia de largo plazo (v2)
+
+Cada 21 sesiones se revisan las empresas del S&P 500 con sus resultados presentados a la SEC y se mantienen hasta 20:
+
+- **Compra** si los ingresos crecen, el margen no empeora, el PER es 40 o menos y el precio está por encima de su media de 200 sesiones. Entre las que cumplen, elige las que combinan más crecimiento y mejor precio.
+- **Vende** si los ingresos caen, deja de ganar dinero, el margen se hunde o el PER pasa de 60. Que baje el precio no basta.
+
+Solo se usan resultados **ya presentados** en cada fecha. Las reglas se subieron al repositorio antes de ejecutar la prueba.
+
+| 2015 – 2026 | Rentabilidad anual | Peor caída | Sharpe | Último año |
+|---|---|---|---|---|
+| S&P 500 (SPY) | **13,0 %** | **−33,7 %** | **0,78** | 7,6 % |
+| Todas las empresas a partes iguales | 11,8 % | −39,8 % | 0,71 | 13,2 % |
+| 20 empresas al azar (media de 20 pruebas) | 12,0 % | −38,7 % | 0,71 | 14,0 % |
+| **Largo plazo (media de 7 días de revisión)** | 11,9 % | −40,3 % | 0,67 | 12,5 % |
+
+- **No tiene ventaja**: rinde lo mismo que elegir al azar y menos que el índice, con más caída.
+- **Depende de la época**: 8,1 % anual en la primera mitad y 15,8 % en la segunda.
+- Las cinco variantes probadas van del 8,8 % al 13,3 % anual. Solo la de 10 posiciones iguala al índice, y con peor Sharpe (0,70). Elegirla ahora sería ajustar al pasado.
+- **Faltan datos**: se cubre el 66 % del índice en 2015 y más del 90 % desde 2023. Faltan sobre todo empresas que ya no cotizan. Las comparaciones con las mismas empresas (partes iguales y al azar) son más justas que la del índice.
+- El azar da aquí más que en la prueba de momentum porque mantiene las empresas elegidas en vez de cambiarlas todas cada mes, y porque parte de otro grupo de empresas.
 
 Todos los resultados son antes de impuestos, que penalizan más a las estrategias que venden a menudo.
 
