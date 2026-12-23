@@ -44,6 +44,28 @@ La elección afecta a las compras nuevas; lo que ya está en cartera sigue con l
 
 Los textos de la pantalla están en `strategies/catalog.py` y usan los parámetros reales. Los resultados de los backtests están copiados a mano: si se repiten, hay que actualizarlos.
 
+## Fondo del S&P 500
+
+El dinero de corto plazo que no está en acciones se invierte en SPY, un fondo cotizado que copia el S&P 500. Se configura en Ajustes:
+
+- **Para las estrategias, como máximo** (30 %): el tamaño de cada compra y los límites de riesgo se calculan sobre esta parte. Las órdenes a mano no tienen este tope.
+- **Siempre en efectivo** (10 %): si baja, se vende fondo para reponerlo.
+
+Cómo funciona:
+
+- Se ajusta una vez al día, cuando ya no quedan compras pendientes. Las diferencias de menos de un 2 % del dinero de corto plazo no se tocan, por las comisiones.
+- Si una compra necesita dinero, se vende el fondo justo antes. Si no se puede (por ejemplo, no hay precio), la compra espera al siguiente ciclo mientras dure la hora de compra.
+- Todas las órdenes pasan por el gestor de riesgo. El botón de parada y los frenos por pérdidas impiden comprar fondo, pero no venderlo. No tiene stop.
+- Un cambio de reparto hacia largo plazo vende el fondo primero.
+- Se guarda aparte (`fund_orders`), así que no cuenta en el número de posiciones ni en el porcentaje de acierto. Al vender se descuenta primero lo más antiguo, como pide Hacienda.
+
+Límites que conviene conocer:
+
+- **El efectivo de largo plazo no va al fondo.**
+- **Solo se compran acciones y participaciones enteras.** Con 10.000 $, el 30 % deja unos 300 $ por compra: las acciones más caras quedan descartadas con «no hay hueco en la cartera para una sola acción».
+- No se cobran dividendos, así que el fondo simulado rinde algo menos que el real (alrededor de un 1 % al año).
+- En Europa, un particular normalmente no puede comprar SPY. Con dinero real habría que usar un fondo equivalente europeo (UCITS).
+
 ## Camino de una compra
 
 ```
@@ -196,7 +218,7 @@ Se comparó el tercio alto con el bajo de nueve condiciones: tendencia y volatil
 
 ### Invertir el dinero parado
 
-**El agente todavía no hace esto: es solo una prueba.** Se deja un 10 % en efectivo y el resto del dinero que no está en acciones va a un fondo. Si una compra lo necesita, se vende la parte justa. Se probó también pasar a renta fija, o no comprar acciones, cuando el S&P 500 cierra el mes bajo su media de 200 sesiones. Reglas y criterio, en `backtest/run_cash_fund.py`, subidos antes de ejecutarlo.
+El agente usa la variante con tope del 30 % que está al final de este apartado. En la prueba se deja un 10 % en efectivo y el resto del dinero que no está en acciones va a un fondo. Si una compra lo necesita, se vende la parte justa. Se probó también pasar a renta fija, o no comprar acciones, cuando el S&P 500 cierra el mes bajo su media de 200 sesiones. Reglas y criterio, en `backtest/run_cash_fund.py`, subidos antes de ejecutarlo.
 
 Rentabilidad anual y peor caída (media de 6 órdenes de compra al azar, con comisiones):
 
