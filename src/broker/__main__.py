@@ -5,7 +5,9 @@ la terminal, aunque el agente esté funcionando a la vez en otro proceso.
 """
 
 import argparse
+import getpass
 import logging
+import secrets
 import signal
 import threading
 from datetime import UTC, date, datetime, timedelta
@@ -17,6 +19,7 @@ import uvicorn
 from broker import __version__
 from broker.api.app import PanelOptions, create_app
 from broker.api.auth import Auth
+from broker.api.security import protect
 from broker.brokers.simulated import SimulatedBroker
 from broker.capital.allocation import LONG_TERM
 from broker.config import Config, load_config
@@ -64,6 +67,7 @@ COMMANDS = {
     "resume": "quita la parada",
     "backup": "guarda una copia del diario en data/backups",
     "panel": "abre el panel de control web",
+    "user": "crea un usuario del panel o le cambia la contraseña",
     "demo": "abre el panel con datos de demostración (no necesita .env)",
 }
 
@@ -167,18 +171,20 @@ def run_panel(config: Config, database: Path, port: int, *, demo: bool) -> None:
     """Sirve el panel. Solo escucha en este equipo: para abrirlo fuera, ver deploy/README.md."""
     if not (WEB_FOLDER / "index.html").exists():
         raise SystemExit("Falta compilar el panel: cd web && npm ci && npm run build")
-    if demo:
-        auth = None
-    else:
+
+    def find_password(username: str) -> str | None:
+        # Una conexión por intento: SQLite no permite compartirla entre hilos.
+        journal = Journal(database)
         try:
-            auth = Auth(config.panel_password)
-        except ValueError as exc:
-            raise SystemExit(f"{exc} Ponla en el archivo .env.") from None
+            return journal.user_password(username)
+        finally:
+            journal.close()
+
     app = create_app(
         PanelOptions(
             config=config,
             database=database,
-            auth=auth,
+            auth=Auth(find_password),
             web_folder=WEB_FOLDER,
             prices=CachedPriceSource(YahooPriceSource(), PRICES_DIR),
             watchlist=load_watchlist(),
@@ -187,6 +193,47 @@ def run_panel(config: Config, database: Path, port: int, *, demo: bool) -> None:
     )
     print(f"\nPanel en http://127.0.0.1:{port} (Ctrl+C para cerrarlo)\n")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+def prepare_users(config: Config, journal: Journal) -> None:
+    """Comprueba que alguien pueda entrar en el panel."""
+    if journal.has_users():
+        return
+    if not config.panel_password:
+        raise SystemExit("No hay usuarios. Crea uno con: uv run broker user")
+    # Quien ya usaba el panel solo con PANEL_PASSWORD entra ahora como «admin».
+    try:
+        journal.save_user("admin", protect(config.panel_password), datetime.now(UTC))
+    except ValueError as exc:
+        raise SystemExit(f"PANEL_PASSWORD: {exc}") from None
+    print("Usuario «admin» creado con la contraseña de PANEL_PASSWORD.")
+
+
+def ask_user(journal: Journal) -> None:
+    """Pide un usuario y su contraseña en la terminal, sin mostrarla al escribir."""
+    username = input("Usuario: ").strip()
+    if not 1 <= len(username) <= 50:
+        raise SystemExit("El usuario tiene que tener entre 1 y 50 caracteres.")
+    password = getpass.getpass("Contraseña: ")
+    if password != getpass.getpass("Repítela: "):
+        raise SystemExit("Las contraseñas no coinciden.")
+    try:
+        journal.save_user(username, protect(password), datetime.now(UTC))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"Guardado. Ya puedes entrar en el panel como «{username}».")
+
+
+def create_test_user(database: Path) -> tuple[str, str]:
+    """Usuario al azar para la demostración. Cambia cada vez y no se guarda en el código."""
+    username, password = f"prueba-{secrets.token_hex(2)}", secrets.token_urlsafe(12)
+    journal = Journal(database)
+    try:
+        journal.delete_users()
+        journal.save_user(username, protect(password), datetime.now(UTC))
+    finally:
+        journal.close()
+    return username, password
 
 
 def run_demo(port: int, *, reset: bool) -> None:
@@ -211,6 +258,8 @@ def run_demo(port: int, *, reset: bool) -> None:
         panel_password="",
         panel_domain="",
     )
+    username, password = create_test_user(DEMO_DATABASE)
+    print(f"\nUsuario de prueba: {username}\nContraseña:        {password}")
     run_panel(config, DEMO_DATABASE, port, demo=True)
 
 
@@ -246,7 +295,10 @@ def main(argv: list[str] | None = None) -> None:
             print("\n\n".join(report(journal) for report in reports))
         elif command == "backup":
             print(f"Copia guardada en {journal.backup(BACKUPS_DIR, datetime.now(UTC))}")
+        elif command == "user":
+            ask_user(journal)
         elif command == "panel":
+            prepare_users(config, journal)
             run_panel(config, database_path(config.database_url), arguments.port, demo=False)
         else:
             journal.stopped = command == "stop"

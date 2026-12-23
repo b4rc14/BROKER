@@ -2,7 +2,7 @@
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -10,8 +10,10 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+from broker.__main__ import create_test_user, prepare_users
 from broker.api.app import COOKIE, PanelOptions, create_app
-from broker.api.auth import MAX_FAILURES, SESSION_DURATION, Auth, TooManyAttemptsError
+from broker.api.auth import Auth, TooManyAttemptsError
+from broker.api.security import MAX_FAILURES, SESSION_DURATION, matches, protect
 from broker.brokers.base import Fill
 from broker.config import Config
 from broker.data.cache import CachedPriceSource
@@ -20,6 +22,8 @@ from broker.settings import AgentSettings, SettingsError, load_settings, save_se
 from broker.strategies.short_term.breakout import BreakoutParams
 
 PASSWORD = "una-clave-de-prueba"
+LOGIN = {"username": "ana", "password": PASSWORD}
+USERS = {"ana": protect(PASSWORD)}
 HEADERS = {"X-Broker-Panel": "1"}
 NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 CONFIG = Config(
@@ -93,7 +97,7 @@ def client(database: Path, tmp_path: Path) -> Iterator[TestClient]:
     shutil.copy(folder / "offline" / "AAA.csv", folder / "offline" / "CCC.csv")
     prices = CachedPriceSource(OfflineSource(), folder)
     app = create_app(
-        PanelOptions(CONFIG, database, Auth(PASSWORD), tmp_path / "web", prices, ["AAA", "CCC"])
+        PanelOptions(CONFIG, database, Auth(USERS.get), tmp_path / "web", prices, ["AAA", "CCC"])
     )
     with TestClient(app, base_url="http://localhost", headers=HEADERS) as client:
         yield client
@@ -101,7 +105,7 @@ def client(database: Path, tmp_path: Path) -> Iterator[TestClient]:
 
 @pytest.fixture
 def logged(client: TestClient) -> TestClient:
-    assert client.post("/api/login", json={"password": PASSWORD}).status_code == 200
+    assert client.post("/api/login", json=LOGIN).status_code == 200
     return client
 
 
@@ -132,8 +136,14 @@ def test_everything_needs_login(client: TestClient, method: str, path: str) -> N
 
 
 def test_login_and_logout(client: TestClient) -> None:
-    assert client.post("/api/login", json={"password": "otra"}).status_code == 401
-    response = client.post("/api/login", json={"password": PASSWORD})
+    wrong = [
+        client.post("/api/login", json=LOGIN | change)
+        for change in ({"password": "otra"}, {"username": "nadie"})
+    ]
+    # La misma respuesta en los dos casos: no se dice si el usuario existe.
+    assert [item.status_code for item in wrong] == [401, 401]
+    assert wrong[0].json() == wrong[1].json()
+    response = client.post("/api/login", json=LOGIN)
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie
     assert "samesite=strict" in cookie
@@ -146,21 +156,51 @@ def test_login_and_logout(client: TestClient) -> None:
 
 
 def test_too_many_attempts_and_expiry() -> None:
-    auth = Auth(PASSWORD)
-    token = auth.login(PASSWORD, NOW)
+    auth = Auth(USERS.get)
+    token = auth.login("ana", PASSWORD, NOW)
     assert auth.is_valid(token, NOW + SESSION_DURATION - timedelta(seconds=1))
     assert not auth.is_valid(token, NOW + SESSION_DURATION)
     for _ in range(MAX_FAILURES):
-        assert auth.login("mal", NOW) is None
+        assert auth.login("ana", "mal", NOW) is None
     with pytest.raises(TooManyAttemptsError):
-        auth.login(PASSWORD, NOW)
-    assert auth.login(PASSWORD, NOW + timedelta(minutes=5))
+        auth.login("ana", PASSWORD, NOW)
+    assert auth.login("ana", PASSWORD, NOW + timedelta(minutes=5))
 
 
-def test_weak_password_is_rejected() -> None:
+def test_passwords_are_protected() -> None:
+    first, second = protect(PASSWORD), protect(PASSWORD)
+    assert PASSWORD not in first
+    assert first != second  # cada una con su sal
+    assert matches(PASSWORD, first) and matches(PASSWORD, second)
+    assert not matches(PASSWORD + "x", first)
     for password in ("", "corta"):
-        with pytest.raises(ValueError, match="PANEL_PASSWORD"):
-            Auth(password)
+        with pytest.raises(ValueError, match="12 caracteres"):
+            protect(password)
+
+
+def test_users_are_stored_in_the_journal(tmp_path: Path) -> None:
+    journal = Journal(tmp_path / "users.db")
+    with pytest.raises(SystemExit, match="broker user"):
+        prepare_users(replace(CONFIG, panel_password=""), journal)
+    prepare_users(CONFIG, journal)  # PANEL_PASSWORD pasa a ser la de «admin»
+    saved = journal.user_password("Admin") or ""
+    assert matches(PASSWORD, saved)
+    prepare_users(replace(CONFIG, panel_password="otra-clave-distinta"), journal)
+    assert journal.user_password("admin") == saved  # ya no la sustituye
+    assert journal.user_password("nadie") is None
+    with pytest.raises(ValueError, match="desconocida"):
+        journal.rows("users")
+    journal.close()
+
+
+def test_demo_user_is_new_every_time(tmp_path: Path) -> None:
+    path = tmp_path / "demo.db"
+    first, _ = create_test_user(path)
+    username, password = create_test_user(path)
+    journal = Journal(path)
+    assert journal.user_password(first) is None or first == username
+    assert matches(password, journal.user_password(username) or "")
+    journal.close()
 
 
 def test_other_websites_cannot_act_for_me(logged: TestClient) -> None:

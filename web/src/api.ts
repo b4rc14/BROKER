@@ -2,7 +2,6 @@
 
 export interface Session {
   logged_in: boolean;
-  needs_login: boolean;
   demo: boolean;
 }
 

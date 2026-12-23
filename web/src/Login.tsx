@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 
-export function Login({ onDone }: { onDone: () => void }) {
+export function Login({ demo, onDone }: { demo: boolean; onDone: () => void }) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -9,25 +10,34 @@ export function Login({ onDone }: { onDone: () => void }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
+    setError(null);
     try {
-      await api("login", "POST", { password });
+      await api("login", "POST", { username, password });
       onDone();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "No se ha podido entrar.");
+      setPassword("");
       setBusy(false);
     }
   }
   return (
     <main className="login">
       <form onSubmit={(event) => void submit(event)}>
-        <h1>Broker</h1>
+        <div>
+          <h1>Broker</h1>
+          <p className="note">Entra para ver tu cuenta.</p>
+        </div>
         <label>
-          Contraseña del panel
-          <input type="password" autoComplete="current-password" autoFocus required value={password} onChange={(event) => setPassword(event.target.value)} />
+          Usuario
+          <input type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus required maxLength={50} value={username} onChange={(event) => setUsername(event.target.value)} />
+        </label>
+        <label>
+          Contraseña
+          <input type="password" autoComplete="current-password" required maxLength={200} value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
         {error && <p className="down" role="alert">{error}</p>}
-        <button className="primary" disabled={busy}>Entrar</button>
-        <p className="note">Es la que pusiste en PANEL_PASSWORD, en el archivo .env.</p>
+        <button className="primary" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button>
+        {demo && <p className="note">Es una demostración: el usuario y la contraseña de prueba están en la terminal.</p>}
       </form>
     </main>
   );

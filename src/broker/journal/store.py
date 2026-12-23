@@ -163,6 +163,31 @@ class Journal:
             raise RuntimeError("La cuenta no está iniciada: falta llamar a `start_account`.")
         return float(value)
 
+    # --- Usuarios del panel -----------------------------------------------------------------
+    # Aquí solo llegan contraseñas ya protegidas. La tabla no se puede leer con `rows`.
+
+    def save_user(self, username: str, protected_password: str, at: datetime) -> None:
+        """Crea un usuario o, si ya existe, le cambia la contraseña."""
+        self._db.execute(
+            "INSERT INTO users VALUES (?, ?, ?) "
+            "ON CONFLICT (username) DO UPDATE SET password = excluded.password",
+            (username, protected_password, at.isoformat()),
+        )
+
+    def user_password(self, username: str) -> str | None:
+        """Contraseña protegida de un usuario, o None si no existe."""
+        row = self._db.execute(
+            "SELECT password FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        return None if row is None else str(row["password"])
+
+    def has_users(self) -> bool:
+        return self._db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+    def delete_users(self) -> None:
+        """Borra todos los usuarios. Lo usa la demostración, que crea uno nuevo cada vez."""
+        self._db.execute("DELETE FROM users")
+
     # --- Reparto entre corto y largo plazo ---------------------------------------------------
     # Se guarda el efectivo de largo plazo; el de corto es el resto. Así un diario anterior al
     # reparto sigue valiendo: todo es de corto plazo.

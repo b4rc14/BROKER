@@ -124,6 +124,14 @@ MIGRATIONS: tuple[str, ...] = (
     -- Explicación de la venta: tesis invalidada, reparto anterior y nuevo…
     ALTER TABLE trades ADD COLUMN note TEXT NOT NULL DEFAULT '';
     """,
+    """
+    -- Usuarios del panel. `password` es lo que devuelve `protect` en api/security.py.
+    CREATE TABLE users (
+        username TEXT PRIMARY KEY COLLATE NOCASE,  -- «Ana» y «ana» son la misma persona
+        password TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 )
 
 

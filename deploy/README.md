@@ -41,7 +41,9 @@ El panel solo escucha dentro del servidor (127.0.0.1). Para abrirlo desde fuera 
 # 1. Compilar el panel (hace falta Node 24). También se puede compilar en otro equipo y copiar web/dist
 cd /opt/broker/web && sudo -u broker npm ci && sudo -u broker npm run build
 
-# 2. En .env: PANEL_PASSWORD y PANEL_DOMAIN=broker.midominio.es
+# 2. En .env: PANEL_DOMAIN=broker.midominio.es. Y crear un usuario:
+cd /opt/broker && sudo -u broker .venv/bin/broker user
+
 # 3. En /etc/caddy/Caddyfile:
 #      broker.midominio.es {
 #          reverse_proxy 127.0.0.1:8000
