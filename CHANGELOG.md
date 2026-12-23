@@ -21,6 +21,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Estrategia de largo plazo con resultados de la SEC, su backtest y revisión mensual en el agente.
 - Máximo de 5 empresas por sector en largo plazo.
 - Reparto del capital entre corto y largo plazo desde el panel, con transición gradual.
+- Estudio de los fallos de las estrategias de corto plazo.
 - Estrategia de momentum por acción.
 - Elección de la estrategia de cada acción, por el agente o por el usuario.
 - Pantalla que explica cada estrategia.

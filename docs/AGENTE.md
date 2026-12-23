@@ -83,6 +83,7 @@ strategies/  →  analysis/  →  capital/  →  risk/  →  brokers/  →  jour
 | `uv run python backtest/run_historical.py` | Backtest sin sesgo (añade `momentum` para probar esa estrategia), con las empresas que había en el S&P 500 en cada momento |
 | `uv run python backtest/run_momentum.py` | Backtest de la rotación por momentum (experimento) |
 | `uv run python backtest/run_long_term.py` | Backtest de la estrategia de largo plazo |
+| `uv run python backtest/run_failure_study.py` | En qué condiciones ganan y pierden las señales (añade `momentum` para esa estrategia) |
 | `uv run python backtest/run_analysis.py` | ¿Acierta la puntuación? (ejecutar antes el backtest) |
 
 La configuración está en `.env` (ver `.env.example`). `INITIAL_CAPITAL` solo se usa la primera vez.
@@ -172,6 +173,25 @@ El agente no puede copiar el experimento anterior, que cambia toda la cartera ca
 | Peor / mejor de las 10 pruebas | 0,8 % / 5,4 % | −38,6 % / −17,5 % | −13,3 % / 10,4 % |
 
 **No tiene ventaja.** Rinde casi lo mismo que la de ruptura.
+
+### Estudio de los fallos de corto plazo
+
+¿Qué distingue a las señales que ganan de las que pierden? Se miran **todas** las señales de 2015 a 2022, sin límite de huecos en la cartera. Los datos de 2023 en adelante no se usan: quedan para comprobar una sola vez la regla que saliera de aquí. El criterio se subió al repositorio antes de ejecutarlo.
+
+| Por operación, con comisiones | Ruptura | Momentum |
+|---|---|---|
+| Operaciones | 11.596 | 8.182 |
+| Acierto | 45,2 % | 44,6 % |
+| Acierto necesario para no perder | 46,6 % | 42,3 % |
+| Ganancia media | −0,13 % | 0,36 % |
+| **S&P 500 en los mismos días** (sin comisiones) | **0,35 %** | **0,90 %** |
+
+Se comparó el tercio alto con el bajo de nueve condiciones: tendencia y volatilidad del mercado, número de señales del día, volumen relativo, RSI, ATR, distancia a la media de 200, subida en 12 meses y salto en la apertura. **Ninguna de las 18 comparaciones pasa el criterio** (|t| ≥ 3 y mismo signo en 2015-2018 y 2019-2022). La mayor se queda en |t| = 1,7, y casi todas cambian de signo entre las dos mitades.
+
+- **El resultado depende sobre todo del mercado**: los años malos de las dos estrategias son los años malos o planos de la bolsa.
+- **El problema no son solo las comisiones**: cuestan alrededor de un 0,3 % por operación y, aun sin ellas, las dos quedan por debajo del índice.
+- **Límite del estudio**: solo puede ver diferencias grandes. En las condiciones de mercado, una mejora de menos de un punto y medio por operación pasaría desapercibida. Tampoco mira combinaciones de condiciones.
+- El filtro habitual (no comprar con el S&P 500 bajo su media de 200) no se ha probado como tal; aquí solo se ha comparado por tercios la distancia a esa media.
 
 ### Estrategia de largo plazo (v2)
 
