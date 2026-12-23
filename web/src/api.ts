@@ -110,6 +110,23 @@ export interface Decision {
   evaluations: { horizon_days: number; return_pct: number; benchmark_return_pct: number }[];
 }
 
+export interface PriceBar {
+  day: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface Stock {
+  ticker: string;
+  tickers: string[];
+  prices: PriceBar[];
+  position: Position | null;
+  trades: Trade[];
+  decisions: Decision[];
+}
+
 export interface RiskProfile {
   name: string;
   risk_per_trade: number;

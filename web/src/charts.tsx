@@ -1,7 +1,7 @@
 // Gráficas dibujadas en SVG, sin librerías.
 import { useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { EquityPoint, Position, Summary } from "./api";
-import { day, dayShort, money, month, moneyRound, signedEuros, signedMoney } from "./format";
+import type { EquityPoint, Position, PriceBar, Summary } from "./api";
+import { count, day, dayShort, money, month, moneyRound, signedEuros, signedMoney } from "./format";
 import { useWidth } from "./hooks";
 
 const HEIGHT = 260;
@@ -17,10 +17,39 @@ function ticks(low: number, high: number, amount = 4): number[] {
   return result;
 }
 
+/** Días que se escriben en el eje horizontal: el primero, el último y dos intermedios. */
+const labelledDays = (last: number) => [...new Set([0, Math.round(last / 3), Math.round((2 * last) / 3), last])];
+
+/** Día señalado con el ratón o con las flechas del teclado. */
+function useCursor(amount: number, right: number) {
+  const [active, setActive] = useState<number | null>(null);
+  const last = amount - 1;
+  const limit = (index: number) => Math.min(last, Math.max(0, index));
+  return {
+    active,
+    handlers: {
+      // Busca el día más cercano: no hace falta acertar en la línea.
+      onPointerMove(event: PointerEvent<SVGSVGElement>) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const share = (event.clientX - box.left - MARGIN.left) / (right - MARGIN.left);
+        setActive(limit(Math.round(share * last)));
+      },
+      onPointerLeave: () => setActive(null),
+      onFocus: () => setActive((now) => now ?? last),
+      onBlur: () => setActive(null),
+      onKeyDown(event: KeyboardEvent) {
+        const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        setActive((now) => limit((now ?? last) + step));
+      },
+    },
+  };
+}
+
 /** Evolución de la cuenta frente al mismo dinero invertido en el S&P 500. */
 export function EquityChart({ points }: { points: EquityPoint[] }) {
   const { ref, width } = useWidth();
-  const [active, setActive] = useState<number | null>(null);
 
   const values = points.flatMap((point) => [point.account, point.benchmark]);
   const levels = ticks(Math.min(...values), Math.max(...values));
@@ -33,22 +62,9 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
   const line = (key: "account" | "benchmark") =>
     points.map((point, index) => `${index ? "L" : "M"}${x(index).toFixed(1)},${y(point[key]).toFixed(1)}`).join("");
 
-  // El cursor busca el día más cercano: no hace falta acertar en la línea.
-  function follow(event: PointerEvent<SVGSVGElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    const share = (event.clientX - box.left - MARGIN.left) / (right - MARGIN.left);
-    setActive(Math.min(points.length - 1, Math.max(0, Math.round(share * (points.length - 1)))));
-  }
-  function move(event: KeyboardEvent) {
-    const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    setActive((now) => Math.min(points.length - 1, Math.max(0, (now ?? points.length - 1) + step)));
-  }
-
+  const { active, handlers } = useCursor(points.length, right);
   const point = active === null ? undefined : points[active];
   const last = points.length - 1;
-  const labelled = [0, Math.round(last / 3), Math.round((2 * last) / 3), last];
 
   return (
     <div className="chart" ref={ref}>
@@ -63,11 +79,7 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
           role="img"
           tabIndex={0}
           aria-label="Evolución de la cuenta comparada con el S&P 500. Usa las flechas para recorrer los días."
-          onPointerMove={follow}
-          onPointerLeave={() => setActive(null)}
-          onFocus={() => setActive((now) => now ?? last)}
-          onBlur={() => setActive(null)}
-          onKeyDown={move}
+          {...handlers}
         >
           {levels.map((level) => (
             <g key={level}>
@@ -75,7 +87,7 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
               <text className="axis" x={MARGIN.left - 10} y={y(level) + 4} textAnchor="end">{moneyRound(level)}</text>
             </g>
           ))}
-          {[...new Set(labelled)].map((index) => (
+          {labelledDays(last).map((index) => (
             <text
               key={index}
               className="axis"
@@ -102,6 +114,135 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
           <p>{day(point.day)}</p>
           <p><i className="key account" /><strong>{money(point.account)}</strong> tu cuenta</p>
           <p><i className="key benchmark" /><strong>{money(point.benchmark)}</strong> S&amp;P 500</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface ChartEvent {
+  day: string;
+  kind: "buy" | "sell";
+  price: number;
+  quantity: number;
+}
+
+/** Precio de una acción, en línea o en velas, con las compras, las ventas y los niveles de venta. */
+export function StockChart(props: {
+  ticker: string;
+  prices: PriceBar[];
+  events: ChartEvent[];
+  position: Position | null;
+  candles: boolean;
+}) {
+  const { prices, events, position, candles } = props;
+  const { ref, width } = useWidth();
+  const height = 340;
+  const levels: [name: string, className: string, price: number][] = position
+    ? [["Objetivo", "target", position.target], ["Entrada", "entry", position.entry_price], ["Stop", "stop", position.stop]]
+    : [];
+  const seen = prices.flatMap((bar) => (candles ? [bar.low, bar.high] : [bar.close]));
+  const values = [...seen, ...levels.map(([, , price]) => price)];
+  const steps = ticks(Math.min(...values), Math.max(...values), 5);
+  const low = steps[0] ?? 0;
+  const high = steps.at(-1) ?? 1;
+  // A la derecha se deja sitio para el nombre de los niveles.
+  const right = Math.max(width - (levels.length ? 68 : MARGIN.right), MARGIN.left + 1);
+  const last = prices.length - 1;
+  const x = (index: number) => MARGIN.left + (index / Math.max(last, 1)) * (right - MARGIN.left);
+  const y = (value: number) => MARGIN.top + ((high - value) / (high - low)) * (height - MARGIN.top - MARGIN.bottom);
+  const { active, handlers } = useCursor(prices.length, right);
+  const thick = Math.max(1, Math.min(12, ((right - MARGIN.left) / prices.length) * 0.65));
+  const bar = active === null ? undefined : prices[active];
+
+  return (
+    <div className="chart" ref={ref}>
+      <div className="legend">
+        {!candles && <span><i className="key account" />Precio al cierre</span>}
+        <span><svg className="mark buy" width="12" height="10" aria-hidden="true"><path d="M6 0l6 10H0z" /></svg>Compra</span>
+        <span><svg className="mark sell" width="12" height="10" aria-hidden="true"><path d="M1 1h10L6 9z" /></svg>Venta</span>
+      </div>
+      {width > 0 && (
+        <svg
+          width={width}
+          height={height}
+          role="img"
+          tabIndex={0}
+          aria-label={`Precio de ${props.ticker} del ${day(prices[0]?.day ?? "")} al ${day(prices[last]?.day ?? "")}. Usa las flechas para recorrer los días.`}
+          {...handlers}
+        >
+          {steps.map((step) => (
+            <g key={step}>
+              <line className="grid" x1={MARGIN.left} x2={right} y1={y(step)} y2={y(step)} />
+              {/* Con céntimos solo si hacen falta para distinguir las líneas. */}
+              <text className="axis" x={MARGIN.left - 10} y={y(step) + 4} textAnchor="end">
+                {Number.isInteger(step) ? moneyRound(step) : money(step)}
+              </text>
+            </g>
+          ))}
+          {labelledDays(last).map((index) => (
+            <text key={index} className="axis" x={x(index)} y={height - 6} textAnchor={index === 0 ? "start" : index === last ? "end" : "middle"}>
+              {dayShort(prices[index]?.day ?? "")}
+            </text>
+          ))}
+          {levels.map(([name, className, price]) => (
+            <g key={name}>
+              <line className={`level ${className}`} x1={MARGIN.left} x2={right} y1={y(price)} y2={y(price)} />
+              <text className="axis" x={right + 8} y={y(price) + 4}>{name}</text>
+            </g>
+          ))}
+          {candles ? (
+            prices.map((item, index) => {
+              const top = y(Math.max(item.open, item.close));
+              const size = Math.max(1, Math.abs(y(item.open) - y(item.close)));
+              return (
+                <g key={item.day} className={`candle ${item.close >= item.open ? "gain" : "loss"}`}>
+                  <line x1={x(index)} x2={x(index)} y1={y(item.high)} y2={y(item.low)} />
+                  <rect x={x(index) - thick / 2} y={top} width={thick} height={size} />
+                </g>
+              );
+            })
+          ) : (
+            <path
+              className="line account"
+              d={prices.map((item, index) => `${index ? "L" : "M"}${x(index).toFixed(1)},${y(item.close).toFixed(1)}`).join("")}
+            />
+          )}
+          {events.map((event) => {
+            const index = prices.findIndex((item) => item.day === event.day);
+            const item = prices[index];
+            // Fuera del periodo elegido no se dibuja.
+            if (!item) return null;
+            const buy = event.kind === "buy";
+            // Compras por debajo del precio y ventas por encima, para no taparlo.
+            const tip = buy ? y(candles ? item.low : item.close) + 7 : y(candles ? item.high : item.close) - 7;
+            return (
+              <path
+                key={`${event.kind}${event.day}`}
+                className={`mark ${event.kind}`}
+                d={buy ? `M${x(index)},${tip}l6,10h-12z` : `M${x(index)},${tip}l-6,-10h12z`}
+              />
+            );
+          })}
+          {bar && active !== null && (
+            <g>
+              <line className="crosshair" x1={x(active)} x2={x(active)} y1={MARGIN.top} y2={height - MARGIN.bottom} />
+              {!candles && <circle className="dot account" cx={x(active)} cy={y(bar.close)} r={5} />}
+            </g>
+          )}
+        </svg>
+      )}
+      {bar && active !== null && (
+        <div className={`tooltip ${x(active) > width / 2 ? "left" : ""}`} style={{ left: x(active) }} role="status">
+          <p>{day(bar.day)}</p>
+          <p><strong>{money(bar.close)}</strong> cierre</p>
+          {candles && <p>apertura {money(bar.open)}</p>}
+          {candles && <p>entre {money(bar.low)} y {money(bar.high)}</p>}
+          {events.filter((event) => event.day === bar.day).map((event) => (
+            <p key={event.kind}>
+              <strong>{event.kind === "buy" ? "Compra" : "Venta"}</strong> de {count(event.quantity)} a {money(event.price)}
+            </p>
+          ))}
         </div>
       )}
     </div>

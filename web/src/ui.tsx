@@ -16,6 +16,14 @@ export function Two({ main, detail }: { main: string; detail: string }) {
   );
 }
 
+/** Dirección de la ficha de una acción dentro del panel. */
+export const stockLink = (ticker: string) => `accion/${encodeURIComponent(ticker)}`;
+
+/** Nombre de una acción con enlace a su ficha. */
+export function Ticker({ name }: { name: string }) {
+  return <a className="ticker" href={`#${stockLink(name)}`}>{name}</a>;
+}
+
 export function Panel(props: { title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <section className="panel">

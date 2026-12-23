@@ -7,6 +7,7 @@ import {
   type Position,
   type Session,
   type SettingsResponse,
+  type Stock,
   type Trades,
 } from "./api";
 import { moment } from "./format";
@@ -17,6 +18,7 @@ import { DecisionsView } from "./views/Decisions";
 import { HomeView } from "./views/Home";
 import { PositionsTable, pricesNote } from "./views/Portfolio";
 import { SettingsView } from "./views/Settings";
+import { StockView } from "./views/Stock";
 import { TradesView } from "./views/Trades";
 
 const tabs = [
@@ -28,16 +30,25 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
-/** La pestaña va en la dirección (#cartera): funciona el botón «atrás» y se puede guardar. */
-function useTab(): Tab {
-  const read = () => tabs.find(([id]) => `#${id}` === location.hash)?.[0] ?? "resumen";
-  const [tab, setTab] = useState<Tab>(read);
+/** Lee la dirección: «#cartera» es una pestaña y «#accion/AAPL», la ficha de una acción. */
+function readHash(): { tab: Tab | null; ticker: string } {
+  const [page, ticker] = location.hash.slice(1).split("/");
+  if (page === "accion" && ticker) return { tab: null, ticker: decodeURIComponent(ticker) };
+  return { tab: tabs.find(([id]) => id === page)?.[0] ?? "resumen", ticker: "" };
+}
+
+/** La pantalla va en la dirección: funciona el botón «atrás» y se puede guardar. */
+function usePage() {
+  const [page, setPage] = useState(readHash);
   useEffect(() => {
-    const update = () => setTab(read());
+    const update = () => {
+      setPage(readHash());
+      scrollTo(0, 0);
+    };
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
   }, []);
-  return tab;
+  return page;
 }
 
 export function App() {
@@ -58,7 +69,7 @@ export function App() {
 }
 
 function Dashboard({ session, onExpired }: { session: Session; onExpired: () => void }) {
-  const tab = useTab();
+  const { tab, ticker } = usePage();
   const overview = useApi<Overview>("overview", onExpired);
 
   async function logout() {
@@ -87,7 +98,13 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
         <p className="banner alert">Último error del agente, {moment(overview.data.agent.last_error.at)}: {overview.data.agent.last_error.text}</p>
       )}
       <main className="page">
-        <h1 className="sr-only">{tabs.find(([id]) => id === tab)?.[1]}</h1>
+        {tab && <h1 className="sr-only">{tabs.find(([id]) => id === tab)?.[1]}</h1>}
+        {!tab && (
+          // La clave hace que cada acción empiece de cero, sin enseñar los datos de la anterior.
+          <Loader<Stock> key={ticker} path={`stocks/${encodeURIComponent(ticker)}`} onExpired={onExpired}>
+            {(data) => <StockView data={data} />}
+          </Loader>
+        )}
         {tab === "resumen" && <HomeTab overview={overview.data} onExpired={onExpired} />}
         {tab === "cartera" && (
           <Loader<Position[]> path="positions" onExpired={onExpired}>

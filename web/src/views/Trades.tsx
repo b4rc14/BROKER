@@ -2,10 +2,10 @@ import { useState } from "react";
 import type { Summary, Trade, Trades } from "../api";
 import { MonthlyBars } from "../charts";
 import { count, day, label, money, month, percent, signedEuros, signedMoney, signedPercent } from "../format";
-import { Delta, Empty, Panel, Segmented, Table, Two, type Column } from "../ui";
+import { Delta, Empty, Panel, Segmented, Table, Ticker, Two, type Column } from "../ui";
 
-const columns: Column<Trade>[] = [
-  { title: "Acción", cell: (row) => <strong>{row.ticker}</strong> },
+export const tradeColumns: Column<Trade>[] = [
+  { title: "Acción", cell: (row) => <Ticker name={row.ticker} /> },
   { title: "Acciones", numeric: true, cell: (row) => count(row.quantity) },
   { title: "Precio de entrada", numeric: true, cell: (row) => <Two main={money(row.entry_price)} detail={day(row.entry_at)} /> },
   { title: "Precio de salida", numeric: true, cell: (row) => <Two main={money(row.exit_price)} detail={day(row.exit_at)} /> },
@@ -70,7 +70,8 @@ export function TradesView({ data }: { data: Trades }) {
   );
   const total = rows.reduce((sum, row) => sum + row.pnl, 0);
   const summary: Column<Summary & { id: string }>[] = [
-    { title: groups.find(([key]) => key === group)?.[1] ?? "", cell: (row) => (group === "by_month" ? month(row.key) : label(row.key)) },
+    { title: groups.find(([key]) => key === group)?.[1] ?? "", cell: (row) =>
+        group === "by_month" ? month(row.key) : group === "by_ticker" ? <Ticker name={row.key} /> : label(row.key) },
     { title: "Operaciones", numeric: true, cell: (row) => count(row.trades) },
     { title: "Ganadoras", numeric: true, cell: (row) => percent((row.wins / row.trades) * 100) },
     { title: "Resultado", numeric: true, cell: (row) => <Delta value={row.pnl}>{signedMoney(row.pnl)}</Delta> },
@@ -104,7 +105,7 @@ export function TradesView({ data }: { data: Trades }) {
           </div>
         }
       >
-        {rows.length ? <Table caption="Operaciones cerradas" columns={columns} rows={rows} /> : <Empty>Ninguna operación coincide con el filtro.</Empty>}
+        {rows.length ? <Table caption="Operaciones cerradas" columns={tradeColumns} rows={rows} /> : <Empty>Ninguna operación coincide con el filtro.</Empty>}
       </Panel>
     </>
   );

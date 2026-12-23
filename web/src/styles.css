@@ -194,6 +194,27 @@ tbody tr:hover { background: color-mix(in srgb, var(--page) 60%, transparent); }
 .tooltip.left { transform: translateX(calc(-100% - 28px)); }
 .tooltip strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 
+.level { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
+.level.target { stroke: var(--gain); }
+.level.stop { stroke: var(--loss); }
+.candle line { stroke-width: 1; }
+.candle.gain line { stroke: var(--gain); }
+.candle.loss line { stroke: var(--loss); }
+.candle.gain rect { fill: var(--gain); }
+.candle.loss rect { fill: var(--loss); }
+.mark { stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; paint-order: stroke; }
+.mark.buy { fill: var(--ink); }
+.mark.sell { fill: var(--surface); }
+.legend .mark { display: inline-block; margin-right: 7px; overflow: visible; }
+
+/* Ficha de una acción */
+.ticker { color: inherit; font-weight: 650; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+.ticker:hover { color: var(--account); text-decoration-color: currentColor; }
+.stock-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.stock-nav label { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.stock-nav select { font: inherit; color: var(--ink); padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.hero h1 { font-size: 1.27rem; font-weight: 650; }
+
 /* Decisiones */
 .decision { border-top: 1px solid var(--line); }
 .decision summary {

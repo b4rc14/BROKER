@@ -1,10 +1,10 @@
 import type { Position } from "../api";
 import { RangeTrack } from "../charts";
 import { count, day, label, moment, money, percent, score, signedEuros, signedMoney, signedPercent } from "../format";
-import { Delta, Empty, Table, Two, type Column } from "../ui";
+import { Delta, Empty, Table, Ticker, Two, type Column } from "../ui";
 
 const main: Column<Position>[] = [
-  { title: "Acción", cell: (row) => <strong>{row.ticker}</strong> },
+  { title: "Acción", cell: (row) => <Ticker name={row.ticker} /> },
   { title: "Acciones", numeric: true, cell: (row) => count(row.quantity) },
   { title: "Precio de entrada", numeric: true, cell: (row) => money(row.entry_price) },
   { title: "Precio actual", numeric: true, cell: (row) => money(row.price) },

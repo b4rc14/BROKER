@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Decision } from "../api";
 import { count, day, label, money, score, signedPercent } from "../format";
-import { Delta, Empty, Panel, Segmented } from "../ui";
+import { Delta, Empty, Panel, Segmented, Ticker } from "../ui";
 
 const statuses: Record<string, string> = {
   executed: "Comprada",
@@ -24,7 +24,7 @@ export function DecisionRow({ row }: { row: Decision }) {
     <details className="decision">
       <summary>
         <span className={`tag ${row.status}`}>{statuses[row.status] ?? row.status}</span>
-        <strong>{row.ticker}</strong>
+        <Ticker name={row.ticker} />
         <span className="decision-reason">{row.reason}</span>
         <span className="decision-score" title="Puntuación del análisis, de 0 a 10">{score(row.score)}</span>
         <time dateTime={row.signal_date}>{day(row.signal_date)}</time>
