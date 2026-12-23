@@ -19,6 +19,7 @@ import { Login } from "./Login";
 import { Empty, Panel } from "./ui";
 import { AllocationPanel } from "./views/Allocation";
 import { DecisionsView } from "./views/Decisions";
+import { FundPanel } from "./views/Fund";
 import { HomeView } from "./views/Home";
 import { OrdersTable, PositionsTable, pricesNote } from "./views/Portfolio";
 import { SettingsView } from "./views/Settings";
@@ -117,6 +118,7 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
             {(rows) => <Panel title="Acciones en cartera" note={pricesNote(rows)}><PositionsTable rows={rows} full /></Panel>}
           </Loader>
         )}
+        {tab === "cartera" && overview.data && <FundPanel fund={overview.data.fund} />}
         {tab === "cartera" && (
           <Loader<Allocation> path="allocation" onExpired={onExpired}>{(data) => <AllocationPanel data={data} />}</Loader>
         )}

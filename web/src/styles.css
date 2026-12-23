@@ -314,3 +314,5 @@ select { font: inherit; color: var(--ink); padding: 6px 10px; border: 1px solid 
 .sketch-price { fill: none; stroke: var(--account); stroke-width: 2; stroke-linejoin: round; }
 .sketch-guide { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .sketch-dot { fill: var(--account); stroke: var(--surface); stroke-width: 2; }
+
+.fund-figures { margin: 0; padding: 4px 20px 18px; }

@@ -3,6 +3,7 @@ import { api, type RiskProfile, type Settings, type SettingsResponse } from "../
 import { label, moment, percent, score } from "../format";
 import { Empty, Panel, Table } from "../ui";
 import { AllocationFields } from "./Allocation";
+import { FundFields } from "./Fund";
 
 // Explicación y unidad de cada parámetro, en el orden en que se muestran.
 const parameters: [name: string, unit: string, help: string][] = [
@@ -75,6 +76,8 @@ export function SettingsView({ data, reload }: { data: SettingsResponse; reload:
             <span><strong>Estrategia de largo plazo</strong><small>Solo compra si tiene parte del capital. En pausa no compra, pero sigue vendiendo cuando toca.</small></span>
           </label>
         </Panel>
+
+        <FundFields draft={draft} change={change} />
 
         <AllocationFields
           saved={data.settings.long_share_pct}
@@ -158,7 +161,9 @@ export function SettingsView({ data, reload }: { data: SettingsResponse; reload:
                 ? ""
                 : draft.long_share_pct !== data.settings.long_share_pct
                   ? "Hay cambios sin guardar. El nuevo reparto puede obligar a vender."
-                  : "Hay cambios sin guardar. Solo afectan a decisiones nuevas.")}
+                  : draft.fund_enabled !== data.settings.fund_enabled || draft.min_cash_pct !== data.settings.min_cash_pct
+                    ? "Hay cambios sin guardar. El agente ajustará el fondo en la próxima sesión."
+                    : "Hay cambios sin guardar. Solo afectan a decisiones nuevas.")}
           </p>
         </div>
       </form>

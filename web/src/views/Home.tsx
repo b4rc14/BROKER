@@ -30,15 +30,22 @@ export function HomeView(props: { overview: Overview; positions: Position[]; equ
         </div>
         <dl className="figures">
           <div>
-            <dt>Ganancia realizada</dt>
+            <dt>Realizado en acciones</dt>
             <dd><Delta value={overview.realized}>{signedMoney(overview.realized)}</Delta></dd>
             <dd>{signedEuros(overview.realized_eur)}</dd>
           </div>
           <div>
-            <dt>Sin realizar</dt>
+            <dt>Sin realizar en acciones</dt>
             <dd><Delta value={overview.unrealized}>{signedMoney(overview.unrealized)}</Delta></dd>
             <dd>{count(overview.positions)} en cartera</dd>
           </div>
+          {overview.fund.quantity > 0 && (
+            <div>
+              <dt>Fondo S&amp;P 500</dt>
+              <dd>{money(overview.fund.value)}</dd>
+              <dd>{percent((overview.fund.value / overview.equity) * 100)} de la cuenta</dd>
+            </div>
+          )}
           <div>
             <dt>Efectivo</dt>
             <dd>{money(overview.cash)}</dd>

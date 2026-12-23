@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
+from pytest import MonkeyPatch
 
 from broker.data.cache import CachedPriceSource
 from broker.data.errors import DataSourceError
@@ -122,3 +123,18 @@ def test_file_being_written_counts_as_missing(tmp_path: Path) -> None:
     (tmp_path / "fake").mkdir()
     (tmp_path / "fake" / "AAPL.csv").touch()
     assert cached.saved_prices("AAPL") is None
+
+
+def test_saving_never_leaves_a_half_written_file(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    cached, _ = _cached(tmp_path)
+    cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 20))
+
+    def busy(*_: object) -> None:
+        raise PermissionError  # otro proceso está leyendo el archivo
+
+    monkeypatch.setattr(Path, "replace", busy)
+    longer = cached.get_daily_prices("AAPL", date(2026, 11, 2), date(2026, 11, 27))
+    assert len(longer) == 20
+    saved = cached.saved_prices("AAPL")
+    assert saved is not None and len(saved) == 15  # sigue el archivo anterior, entero
+    assert [path.name for path in (tmp_path / "fake").iterdir()] == ["AAPL.csv"]

@@ -75,6 +75,9 @@ class SettingsBody(BaseModel):
     long_term_enabled: bool
     long_share_pct: int
     transition_days: int
+    fund_enabled: bool
+    strategy_share_pct: int
+    min_cash_pct: int
 
 
 class LevelsBody(BaseModel):
@@ -225,7 +228,7 @@ def create_app(options: PanelOptions) -> FastAPI:
             if order is None and result["position"] is None and result["prices"]:
                 suggested = queries.suggested_order(
                     result["prices"][-1]["close"],
-                    queries.account_snapshot(journal, now),
+                    queries.account_snapshot(journal, now, COMMISSION_RATE),
                     profile,
                     COMMISSION_RATE,
                 )
@@ -293,7 +296,7 @@ def create_app(options: PanelOptions) -> FastAPI:
             profile = PROFILES[load_settings(journal, options.config).risk_profile]
             reason = order_rejection(
                 Order("buy", body.ticker, body.quantity, body.limit_price, body.stop, body.target),
-                queries.account_snapshot(journal, now),
+                queries.account_snapshot(journal, now, COMMISSION_RATE),
                 RiskManager(profile, COMMISSION_RATE),
                 COMMISSION_RATE,
             )
@@ -362,6 +365,9 @@ def create_app(options: PanelOptions) -> FastAPI:
                 long_term_enabled=body.long_term_enabled,
                 long_share_pct=body.long_share_pct,
                 transition_days=body.transition_days,
+                fund_enabled=body.fund_enabled,
+                strategy_share_pct=body.strategy_share_pct,
+                min_cash_pct=body.min_cash_pct,
             )
         except SettingsError as exc:
             raise HTTPException(422, str(exc)) from None

@@ -21,6 +21,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Estrategia de largo plazo con resultados de la SEC, su backtest y revisión mensual en el agente.
 - Máximo de 5 empresas por sector en largo plazo.
 - Reparto del capital entre corto y largo plazo desde el panel, con transición gradual.
+- Fondo del S&P 500 para el dinero que no está en acciones, con un tope para las estrategias.
+- Backtest de invertir el dinero parado en el S&P 500 o en renta fija.
+- Estudio de los fallos de las estrategias de corto plazo.
 - Estrategia de momentum por acción.
 - Elección de la estrategia de cada acción, por el agente o por el usuario.
 - Pantalla que explica cada estrategia.
@@ -36,5 +39,5 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 - La caché de precios mezclaba escalas distintas tras un split o un dividendo.
 - Yahoo puede devolver la última sesión sin precios: se reconstruye con datos por horas.
-- Leer un archivo de precios mientras se estaba escribiendo provocaba un error.
+- Dos procesos a la vez podían dañar un archivo de precios guardado.
 - El script del backtest fallaba en Windows al redirigir su salida.

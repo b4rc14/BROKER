@@ -131,6 +131,7 @@ def apply_settings(agent: Agent, settings: AgentSettings) -> None:
             if not enabled
         ],
         trading_enabled=settings.trading_enabled,
+        fund=settings.fund,
     )
     agent.apply_allocation(settings.long_share_pct, settings.transition_days, datetime.now(UTC))
 

@@ -443,3 +443,29 @@ def test_strategies_page_uses_the_real_parameters(logged: TestClient) -> None:
     assert "33 días" in breakout["buys"][0]
     assert (momentum["enabled"], long_term["sleeve"]) == (False, "long")
     assert data["stocks"][0] == {"id": "AAA", "choice": "auto", "position": "breakout"}
+
+
+def test_fund_counts_in_the_account_and_in_the_money_to_move(
+    logged: TestClient, database: Path
+) -> None:
+    before = logged.get("/api/overview").json()
+    journal = Journal(database)
+    journal.add_fund_order(Fill("buy", "SPY", 2, 100.0, 1.0, NOW), fx=1.1)
+    journal.set_fund_price("2026-12-22", 110.0)
+    journal.close()
+    after = logged.get("/api/overview").json()
+    assert after["fund"]["value"] == pytest.approx(220)
+    assert after["fund"]["unrealized"] == pytest.approx(19)
+    assert after["equity"] == pytest.approx(before["equity"] + 19)
+    assert sum(part["total"] for part in logged.get("/api/allocation").json()["sleeves"]) == (
+        pytest.approx(after["equity"])
+    )
+    preview = logged.get("/api/allocation/preview?long_share_pct=95").json()
+    assert preview["free_now"] == pytest.approx(after["cash"] + 220)
+
+
+@pytest.mark.parametrize("change", [{"strategy_share_pct": 0}, {"min_cash_pct": 101}])
+def test_impossible_fund_settings(logged: TestClient, change: dict[str, int]) -> None:
+    settings = logged.get("/api/settings").json()["settings"]
+    assert (settings["strategy_share_pct"], settings["min_cash_pct"]) == (30, 10)
+    assert logged.put("/api/settings", json=settings | change).status_code == 422

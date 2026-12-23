@@ -14,6 +14,7 @@ import pandas as pd
 
 from broker.brokers.base import Fill
 from broker.capital.allocation import Sleeve, Transition, after_transfer, sleeve_of
+from broker.capital.fund import FundHolding, FundOrder, holding
 from broker.journal.schema import migrate
 
 _SQLITE_PREFIX = "sqlite:///"
@@ -178,6 +179,43 @@ class Journal:
             self.set_state("strategy_choices", json.dumps(choices))
         for value in (old, choice):
             self.record_config({f"strategy:{ticker}": value}, at)
+
+    # --- Fondo del S&P 500 ------------------------------------------------------------------
+
+    def fund(self) -> FundHolding:
+        """Participaciones que hay ahora y su coste."""
+        rows = self._db.execute("SELECT * FROM fund_orders ORDER BY id")
+        return holding(
+            FundOrder(row["side"], row["quantity"], row["price"], row["commission"]) for row in rows
+        )
+
+    def add_fund_order(self, fill: Fill, *, fx: float | None) -> None:
+        """Registra una compra o venta del fondo y mueve su efectivo, que es de corto plazo."""
+        with self.transaction():
+            if fill.side == "sell" and fill.quantity > self.fund().quantity:
+                raise RuntimeError("No hay tantas participaciones del fondo.")
+            self._db.execute(
+                "INSERT INTO fund_orders (at, side, quantity, price, commission, fx) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (fill.at.isoformat(), fill.side, fill.quantity, fill.price, fill.commission, fx),
+            )
+            sign = 1 if fill.side == "sell" else -1
+            amount = sign * fill.quantity * fill.price - fill.commission
+            self.set_state("cash", repr(self.cash + amount))
+
+    @property
+    def fund_price(self) -> tuple[str, float]:
+        """Último precio conocido del fondo y su momento (un día si es un cierre)."""
+        at, _, price = (self.get_state("fund_price") or "|0").partition("|")
+        return at, float(price)
+
+    def set_fund_price(self, at: str, price: float) -> None:
+        self.set_state("fund_price", f"{at}|{price!r}")
+
+    @property
+    def fund_value(self) -> float:
+        """Valor del fondo al último precio conocido."""
+        return self.fund().quantity * self.fund_price[1]
 
     # --- Usuarios del panel -----------------------------------------------------------------
     # Aquí solo llegan contraseñas ya protegidas. La tabla no se puede leer con `rows`.
@@ -699,6 +737,7 @@ class Journal:
             "equity",
             "config_changes",
             "orders",
+            "fund_orders",
         }
         # El nombre de una tabla no se puede pasar como parámetro SQL: se valida aquí.
         if name not in known:
