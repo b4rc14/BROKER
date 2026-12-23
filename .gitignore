@@ -16,6 +16,10 @@ dist/
 # --- Base de datos local del diario ------------------------------------------
 data/*.db
 data/*.db-journal
+# Archivos auxiliares del modo WAL de SQLite
+data/*.db-wal
+data/*.db-shm
+data/backups/
 data/prices/
 backtest/results/
 
