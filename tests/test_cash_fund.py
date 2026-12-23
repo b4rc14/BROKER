@@ -82,3 +82,15 @@ def test_uptrend_only_changes_at_month_end() -> None:
     # Quitar el futuro no cambia lo que se sabía, salvo en el último día, que no cierra mes.
     known = monthly_uptrend(close.loc[:"2026-03-16"], window=5)  # type: ignore[misc]
     pd.testing.assert_series_equal(known, uptrend.loc[:"2026-03-16"])  # type: ignore[misc]
+
+
+def test_strategy_only_uses_its_share_of_the_money() -> None:
+    config = BacktestConfig(
+        max_positions=2, risk_per_trade=1.0, commission_rate=0, slippage_rate=0, strategy_share=0.3
+    )
+    prices = {name: FLAT.copy() for name in ("AAA", "BBB", "CCC")}
+    fund = CashFund({"SAFE": FLAT}, pd.Series("SAFE", index=DAYS))
+    result = run_backtest(prices, BuyOnThirdDay(), config, cash_fund=fund)
+    # 3.000 de 10.000 para la estrategia, en dos huecos de 1.500.
+    assert result.trades["shares"].tolist() == [15, 15]
+    assert result.stocks_pct.max() == pytest.approx(30)

@@ -19,6 +19,9 @@ class BacktestConfig:
     initial_capital: float = 10_000.0
     risk_per_trade: float = 0.01  # parte del capital que se arriesga en cada operación
     max_positions: int = 10
+    # Parte del capital con la que trabaja la estrategia. El riesgo y el tamaño de cada posición se
+    # calculan sobre esa parte, igual que hace el agente con el reparto entre corto y largo plazo.
+    strategy_share: float = 1.0
     commission_rate: float = 0.001  # comisión sobre el importe de cada orden
     slippage_rate: float = 0.0005  # cada orden se ejecuta un poco peor que el precio teórico
 
@@ -92,6 +95,11 @@ def run_backtest(
         # 1) Compras pendientes de la señal de ayer, a la apertura de hoy.
         # El dinero del fondo cuenta como disponible: se vende lo que haga falta.
         redeemable = fund.available(row) if fund else 0.0
+        budget = last_equity * config.strategy_share
+        in_stocks = sum(
+            position.shares * float(market.last_close[max(row - 1, 0), column])
+            for column, position in positions.items()
+        )
         for column in pending:
             if math.isnan(market.close[row, column]):
                 continue
@@ -99,10 +107,14 @@ def run_backtest(
                 break
             stop, target = market.stop[row - 1, column], market.target[row - 1, column]
             price = float(market.open[row, column]) * (1 + config.slippage_rate)
-            shares = position_size(last_equity, price, stop, cash + redeemable, config)
+            money = cash + redeemable
+            if config.strategy_share < 1:
+                money = min(money, budget - in_stocks)
+            shares = position_size(budget, price, stop, money, config)
             if shares == 0:
                 continue
             cash -= shares * price * (1 + config.commission_rate)
+            in_stocks += shares * price
             positions[column] = _Position(tickers[column], day, price, shares, stop, target)
         if fund:
             cash = fund.rebalance(row, cash, last_equity)
