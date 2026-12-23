@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pandas as pd
 
@@ -108,4 +109,13 @@ class CachedPriceSource:
         if closed.empty:
             return
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        closed.to_csv(self._path(ticker))
+        # Se escribe aparte y se sustituye de golpe: así otro proceso nunca lee un archivo a medias.
+        path = self._path(ticker)
+        temporary = path.with_suffix(f".{uuid4().hex}.tmp")
+        closed.to_csv(temporary)
+        try:
+            temporary.replace(path)
+        except PermissionError:
+            # En Windows no se puede sustituir un archivo que otro está leyendo. No pasa nada: se
+            # queda el anterior y los días que falten se volverán a pedir.
+            temporary.unlink()
