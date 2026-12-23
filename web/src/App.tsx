@@ -10,6 +10,7 @@ import {
   type Session,
   type SettingsResponse,
   type Stock,
+  type Strategies,
   type Trades,
 } from "./api";
 import { moment } from "./format";
@@ -22,6 +23,7 @@ import { HomeView } from "./views/Home";
 import { OrdersTable, PositionsTable, pricesNote } from "./views/Portfolio";
 import { SettingsView } from "./views/Settings";
 import { StockView } from "./views/Stock";
+import { StrategiesView } from "./views/Strategies";
 import { TradesView } from "./views/Trades";
 
 const tabs = [
@@ -29,6 +31,7 @@ const tabs = [
   ["cartera", "Cartera"],
   ["operaciones", "Operaciones"],
   ["decisiones", "Decisiones"],
+  ["estrategias", "Estrategias"],
   ["ajustes", "Ajustes"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
@@ -124,6 +127,9 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
         )}
         {tab === "operaciones" && <Loader<Trades> path="trades" onExpired={onExpired}>{(data) => <TradesView data={data} />}</Loader>}
         {tab === "decisiones" && <Loader<Decision[]> path="decisions" onExpired={onExpired}>{(rows) => <DecisionsView rows={rows} />}</Loader>}
+        {tab === "estrategias" && (
+          <Loader<Strategies> path="strategies" onExpired={onExpired}>{(data, reload) => <StrategiesView data={data} reload={reload} />}</Loader>
+        )}
         {tab === "ajustes" && (
           <Loader<SettingsResponse> path="settings" onExpired={onExpired}>{(data, reload) => <SettingsView data={data} reload={reload} />}</Loader>
         )}

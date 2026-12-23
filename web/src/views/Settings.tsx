@@ -67,6 +67,10 @@ export function SettingsView({ data, reload }: { data: SettingsResponse; reload:
             <span><strong>Estrategia de ruptura (corto plazo)</strong><small>En pausa no busca compras nuevas, pero sigue vigilando lo que hay en cartera.</small></span>
           </label>
           <label className="switch">
+            <input type="checkbox" checked={draft.momentum_enabled} onChange={(event) => change({ momentum_enabled: event.target.checked })} />
+            <span><strong>Estrategia de momentum (corto plazo)</strong><small>En pausa no busca compras nuevas, pero sigue vigilando lo que hay en cartera.</small></span>
+          </label>
+          <label className="switch">
             <input type="checkbox" checked={draft.long_term_enabled} onChange={(event) => change({ long_term_enabled: event.target.checked })} />
             <span><strong>Estrategia de largo plazo</strong><small>Solo compra si tiene parte del capital. En pausa no compra, pero sigue vendiendo cuando toca.</small></span>
           </label>

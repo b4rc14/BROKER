@@ -4,6 +4,7 @@ import { StockChart, type ChartEvent, type Levels } from "../charts";
 import { count, day, money, moment, signedMoney, signedPercent } from "../format";
 import { Delta, Empty, Panel, Segmented, stockLink, Table } from "../ui";
 import { DecisionRow } from "./Decisions";
+import { StrategyChoice } from "./Strategies";
 import { tradeColumns } from "./Trades";
 
 // Sesiones de bolsa de cada periodo.
@@ -336,6 +337,18 @@ export function StockView({ data, reload }: { data: Stock; reload: () => Promise
           <LevelsForm key={position.id} position={position} lowestStop={data.lowest_stop} draft={draft} setDraft={setDraft} reload={reload} />
         )}
         {!position && <OrderForm data={data} draft={draft} setDraft={setDraft} reload={reload} />}
+      </Panel>
+
+      <Panel
+        title="Estrategia para comprarla"
+        note={
+          position
+            ? "Se usará en la próxima compra. La posición que ya tienes sigue con la suya."
+            : "Elegir una no la compra: el agente esperará a que se cumplan sus reglas. No afecta a tus órdenes a mano."
+        }
+        actions={<StrategyChoice ticker={data.ticker} choice={data.strategy_choice} reload={reload} />}
+      >
+        <p className="note allocation-note"><a href="#estrategias">Cómo funciona cada estrategia</a></p>
       </Panel>
 
       <Panel title={`Operaciones cerradas de ${data.ticker}`}>

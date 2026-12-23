@@ -40,6 +40,9 @@ export const month = (value: string) => monthFormat.format(parse(`${value}-01`))
 const names: Record<string, string> = {
   // Estrategias
   breakout: "Ruptura",
+  momentum: "Momentum",
+  auto: "Decide el agente",
+  none: "No comprar",
   manual: "Orden tuya",
   fundamental: "Largo plazo",
   // Partes del capital
@@ -65,6 +68,7 @@ const names: Record<string, string> = {
   risk_profile: "Perfil de riesgo",
   trading_enabled: "Operar",
   breakout_enabled: "Estrategia de ruptura",
+  momentum_enabled: "Estrategia de momentum",
   long_term_enabled: "Estrategia de largo plazo",
   long_share_pct: "Capital para largo plazo (%)",
   transition_days: "Días para mover el dinero",
@@ -89,6 +93,7 @@ const names: Record<string, string> = {
 export const label = (name: string) => {
   // «stop:META:12» es el stop puesto a mano en una posición de META.
   const [level, ticker] = name.split(":");
+  if (ticker && level === "strategy") return `Estrategia de ${ticker}`;
   if (ticker) return `${level === "stop" ? "Stop" : "Objetivo"} de ${ticker}`;
   return names[name.replace(/^breakout\./, "")] ?? name;
 };
