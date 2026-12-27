@@ -12,6 +12,8 @@ from broker.data.sources.yahoo import normalize_yahoo_frame
 
 logger = logging.getLogger(__name__)
 
+HISTORY_START = date(1995, 1, 1)
+
 
 class MarketCloseSource:
     """Cierres sin ajustar por dividendos y splits de cada día, con caché en disco.
@@ -33,7 +35,9 @@ class MarketCloseSource:
             if frame.index[0] <= pd.Timestamp(start + timedelta(days=7)) or checked >= end:
                 if frame.index[-1] >= pd.Timestamp(end - timedelta(days=4)) or checked >= end:
                     return frame
-        frame = self._download(ticker, start, end)
+        # Siempre la historia entera: si se guardara solo lo pedido, otro periodo encontraría un
+        # archivo de hoy y lo daría por completo aunque le faltaran años.
+        frame = self._download(ticker, min(start, HISTORY_START), max(end, date.today()))
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         frame.to_csv(path)
         return frame

@@ -9,6 +9,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ### Añadido
 
+- Estrategia de líderes mundiales, con empresas de 30 países, y su backtest (el agente no la usa).
+- Acierto con las compras que siguen abiertas en el backtest de carteras con huecos.
 - Escáner diario de señales de compra.
 - Tamaño de posición, perfiles de riesgo y comprobaciones PASS/BLOCK.
 - Motor de análisis: Monte Carlo, repetición histórica, liquidez, noticias y próximos resultados.
@@ -41,3 +43,4 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Yahoo puede devolver la última sesión sin precios: se reconstruye con datos por horas.
 - Dos procesos a la vez podían dañar un archivo de precios guardado.
 - El script del backtest fallaba en Windows al redirigir su salida.
+- La caché de cierres sin ajustar daba por completos archivos a los que les faltaban años.
